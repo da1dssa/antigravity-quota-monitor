@@ -250,10 +250,11 @@ export async function buildBoardPayload(
   const quotasMap = resolveFamilyQuotas(membersRaw);
   const { masterSubscriptionQuota, memberQuotasById } = reconcileFamilySubscriptionQuota(subQuotaRows, membersRaw, now);
 
-  // Align `period=cycle` with Antigravity Max per-pool weekly quota windows (`weeklyResetAt - 7d`),
+  // Align weekly quota windows with Antigravity Max per-pool reset rules (`weeklyResetAt - 7d`),
   // so usage before a pool's weekly reset (or tier upgrade reset) is never mixed into the active weekly quota cycle.
+  let activeWeeklyPoolStarts = null;
   let subCycleWindow = null;
-  if (win.period === 'cycle' && masterSubscriptionQuota?.configured) {
+  if (masterSubscriptionQuota?.configured) {
     const resolvePoolCycleStart = (fam) => {
       if (!fam) return null;
       const resetAt = Number(fam.weeklyResetAt) || 0;
@@ -271,12 +272,15 @@ export async function buildBoardPayload(
     const activeStarts = [gStartHour, tpStartHour].filter((v) => v != null);
     if (activeStarts.length > 0) {
       const earliestStart = Math.min(...activeStarts);
-      subCycleWindow = {
+      activeWeeklyPoolStarts = {
         geminiStartHour: gStartHour,
         thirdPartyStartHour: tpStartHour,
         fallbackStartHour: earliestStart,
       };
-      win.startMs = Math.min(earliestStart, now);
+      if (win.period === 'cycle') {
+        subCycleWindow = activeWeeklyPoolStarts;
+        win.startMs = Math.min(earliestStart, now);
+      }
     }
   }
 
@@ -400,6 +404,8 @@ export async function buildBoardPayload(
   const bucketsByMember = new Map();
   let liveTodayTotalUsd = 0;
   const liveTodayUsdByMember = new Map();
+  let weeklyGeminiUsedUsd = 0;
+  let weeklyTpUsedUsd = 0;
 
   for (const b of buckets || []) {
     const memberObj = byMember.get(b.member_id) || null;
@@ -414,6 +420,14 @@ export async function buildBoardPayload(
         const liveUsd = computeBucketUsdServer(b, settings);
         liveTodayTotalUsd += liveUsd;
         liveTodayUsdByMember.set(b.member_id, (liveTodayUsdByMember.get(b.member_id) || 0) + liveUsd);
+      }
+      if (activeWeeklyPoolStarts && b.bucket_hour_ms <= now + HOUR_MS) {
+        const pKey = classifyQuotaPoolForModel(normalizeModelName(b.model));
+        if (pKey === 'gemini' && activeWeeklyPoolStarts.geminiStartHour != null && b.bucket_hour_ms >= activeWeeklyPoolStarts.geminiStartHour) {
+          weeklyGeminiUsedUsd += computeBucketUsdServer(b, settings);
+        } else if (pKey === 'thirdParty' && activeWeeklyPoolStarts.thirdPartyStartHour != null && b.bucket_hour_ms >= activeWeeklyPoolStarts.thirdPartyStartHour) {
+          weeklyTpUsedUsd += computeBucketUsdServer(b, settings);
+        }
       }
     }
 
@@ -902,6 +916,44 @@ export async function buildBoardPayload(
     multiDeviceMembers: memberDevices.filter((item) => item.deviceCount > 1),
   };
 
+  const buildWeeklyPoolUsdEstimate = (usedUsd, fam, startHourMs) => {
+    const cleanUsed = roundUsd(usedUsd);
+    const remPct = fam && fam.weeklyPct != null ? Number(fam.weeklyPct) : null;
+    const consumedPct = remPct != null ? roundPct(Math.max(0, 100 - remPct)) : null;
+    let estimatedFullUsd = null;
+    let estimatedRemainingUsd = null;
+    if (cleanUsed > 0 && consumedPct != null && consumedPct >= 0.1) {
+      estimatedFullUsd = roundUsd(cleanUsed / (consumedPct / 100));
+      estimatedRemainingUsd = roundUsd(Math.max(0, estimatedFullUsd - cleanUsed));
+    }
+    return {
+      usedUsd: cleanUsed,
+      remainingPct: remPct,
+      consumedPct,
+      estimatedFullUsd,
+      estimatedRemainingUsd,
+      cycleStartMs: startHourMs || null,
+      resetAt: fam?.weeklyResetAt || null,
+      resetInMs: fam?.weeklyResetInMs || null,
+    };
+  };
+  const weeklyQuotaUsd = masterSubscriptionQuota?.configured
+    ? {
+        totalUsedUsd: roundUsd(weeklyGeminiUsedUsd + weeklyTpUsedUsd),
+        planTier: masterSubscriptionQuota.planTier || '',
+        gemini: buildWeeklyPoolUsdEstimate(
+          weeklyGeminiUsedUsd,
+          masterSubscriptionQuota.gemini,
+          activeWeeklyPoolStarts?.geminiStartHour,
+        ),
+        thirdParty: buildWeeklyPoolUsdEstimate(
+          weeklyTpUsedUsd,
+          masterSubscriptionQuota.thirdParty,
+          activeWeeklyPoolStarts?.thirdPartyStartHour,
+        ),
+      }
+    : null;
+
   return {
     boardTitle: settings.boardTitle,
     period: win.period,
@@ -1015,6 +1067,7 @@ export async function buildBoardPayload(
     modelBreakdown,
     creditsReconciliation,
     publicAudit,
+    weeklyQuotaUsd,
     masterSubscriptionQuota: publicMasterQuota,
   };
 }

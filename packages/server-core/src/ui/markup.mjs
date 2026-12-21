@@ -103,6 +103,9 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
   <div class="callout" role="status" id="coverageBanner"></div>
   <div class="callout" role="status" id="myStatusBanner"></div>
 
+  <!-- Row 0: Top Weekly Quota USD Summary Banner (Antigravity Max rules) -->
+  <section class="weekly-usd-banner" id="weeklyUsdBanner" style="display:none"></section>
+
   <!-- Row 1: 4 Crisp Cursor Metric Cards -->
   <section class="kpi-grid">
     <button type="button" class="kpi-card clickable" id="masterQuotaBtn">

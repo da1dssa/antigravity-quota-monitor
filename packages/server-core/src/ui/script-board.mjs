@@ -2123,6 +2123,54 @@ function renderModelBreakdown(d) {
     tokEl.innerHTML = '';
   }
 
+  // Top Weekly Quota USD Summary Banner (Antigravity Max rules)
+  const wusdEl = document.getElementById('weeklyUsdBanner');
+  if (wusdEl) {
+    const wq = d.weeklyQuotaUsd;
+    if (wq) {
+      const gW = wq.gemini || {};
+      const tW = wq.thirdParty || {};
+      const fmtPoolCap = (p) => {
+        if (p.estimatedFullUsd != null && p.estimatedRemainingUsd != null) {
+          return (lang === 'zh' ? '剩余约 ' : 'Est. left ') + fmtUsd(p.estimatedRemainingUsd) +
+            ' <span class="wusd-dim">/ ' + (lang === 'zh' ? '满额 ' : 'Cap ') + fmtUsd(p.estimatedFullUsd) + '</span>';
+        }
+        if (p.remainingPct != null && p.remainingPct >= 99.9) {
+          return '<span style="color:var(--good)">' + esc(lang === 'zh' ? '100% 满额' : '100% Full') + '</span> <span class="wusd-dim">' +
+            esc(lang === 'zh' ? '· 等待本轮消耗样本' : '· awaiting usage sample') + '</span>';
+        }
+        return '<span class="wusd-dim">' + esc(lang === 'zh' ? '样本积累中 · 已用 ' : 'Estimating · used ') + fmtUsd(p.usedUsd || 0) + '</span>';
+      };
+      const fmtPoolMeta = (p) => {
+        const pctStr = p.remainingPct != null ? (lang === 'zh' ? '剩余 ' + p.remainingPct + '%' : p.remainingPct + '% left') : '—';
+        const usedStr = (lang === 'zh' ? '本轮已用 ' : 'Used ') + fmtUsd(p.usedUsd || 0);
+        const cdStr = p.resetInMs ? (lang === 'zh' ? fmtResetCountdown(p.resetInMs) + ' 后重置' : 'resets in ' + fmtResetCountdown(p.resetInMs)) : '';
+        return [pctStr, usedStr, cdStr].filter(Boolean).join(' · ');
+      };
+      const tierBadge = wq.planTier ? esc(wq.planTier) : 'Antigravity Max';
+      wusdEl.style.display = '';
+      wusdEl.innerHTML =
+        '<div class="wusd-card">' +
+          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? '整组本轮周额度已使用金额' : 'Family Weekly Cycle Spend') + '</span><span class="mono">' + tierBadge + '</span></div>' +
+          '<div class="wusd-val mono">' + fmtUsd(wq.totalUsedUsd || 0) + '</div>' +
+          '<div class="wusd-sub mono"><span>Gemini ' + fmtUsd(gW.usedUsd || 0) + ' · Claude/GPT ' + fmtUsd(tW.usedUsd || 0) + '</span><span>' + esc(lang === 'zh' ? 'Antigravity Max 分池核算' : 'Per-pool weekly window') + '</span></div>' +
+        '</div>' +
+        '<div class="wusd-card">' +
+          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? 'Gemini 周限额预估美金' : 'Gemini Weekly Est. USD') + '</span><span class="mono">' + (gW.remainingPct != null ? gW.remainingPct + '%' : '—') + '</span></div>' +
+          '<div class="wusd-val mono">' + fmtPoolCap(gW) + '</div>' +
+          '<div class="wusd-sub mono"><span>' + esc(fmtPoolMeta(gW)) + '</span></div>' +
+        '</div>' +
+        '<div class="wusd-card">' +
+          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? 'Claude/GPT 周限额预估美金' : 'Claude/GPT Weekly Est. USD') + '</span><span class="mono">' + (tW.remainingPct != null ? tW.remainingPct + '%' : '—') + '</span></div>' +
+          '<div class="wusd-val mono">' + fmtPoolCap(tW) + '</div>' +
+          '<div class="wusd-sub mono"><span>' + esc(fmtPoolMeta(tW)) + '</span></div>' +
+        '</div>';
+    } else {
+      wusdEl.style.display = 'none';
+      wusdEl.innerHTML = '';
+    }
+  }
+
   // Public Read-Only Anti-Tamper & Reconciliation Monitor
   const auditPanel = document.getElementById('publicAuditPanel');
   const auditGrid = document.getElementById('publicAuditGrid');

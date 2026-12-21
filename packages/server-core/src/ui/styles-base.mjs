@@ -2113,6 +2113,56 @@ export const STYLES_BASE = `  :root {
     cursor: default;
   }
 
+  /* Top Weekly Quota USD Summary Banner (Antigravity Max rules) */
+  .weekly-usd-banner {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .wusd-card {
+    background: var(--surface-card);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-lg);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .wusd-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .wusd-val {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    line-height: 1.25;
+  }
+  .wusd-val .wusd-dim {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .wusd-sub {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  @media (max-width: 960px) {
+    .weekly-usd-banner { grid-template-columns: 1fr; }
+  }
+
   /* Public Read-Only Anti-Tamper & Reconciliation Strip */
   .audit-strip {
     margin-top: 14px;
