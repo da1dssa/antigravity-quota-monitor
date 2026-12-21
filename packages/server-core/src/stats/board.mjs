@@ -964,13 +964,17 @@ export async function buildBoardPayload(
   for (const r of rawQuotaHistoryRows || []) {
     const ts = Number(r.recorded_at) || 0;
     if (!ts) continue;
-    quotaHistory.push({
-      t: ts,
-      g5h: r.gemini_5h_pct != null ? Number(r.gemini_5h_pct) : null,
-      gWk: r.gemini_weekly_pct != null ? Number(r.gemini_weekly_pct) : null,
-      c5h: r.third_party_5h_pct != null ? Number(r.third_party_5h_pct) : null,
-      cWk: r.third_party_weekly_pct != null ? Number(r.third_party_weekly_pct) : null,
-    });
+    const g5h = r.gemini_5h_pct != null ? Number(r.gemini_5h_pct) : null;
+    const gWk = r.gemini_weekly_pct != null ? Number(r.gemini_weekly_pct) : null;
+    const c5h = r.third_party_5h_pct != null ? Number(r.third_party_5h_pct) : null;
+    const cWk = r.third_party_weekly_pct != null ? Number(r.third_party_weekly_pct) : null;
+    if (g5h === null && gWk === null && c5h === null && cWk === null) continue;
+    const pt = { t: ts, g5h, gWk, c5h, cWk };
+    if (quotaHistory.length > 0 && quotaHistory[quotaHistory.length - 1].t === ts) {
+      quotaHistory[quotaHistory.length - 1] = pt;
+    } else {
+      quotaHistory.push(pt);
+    }
   }
   if (masterSubscriptionQuota?.configured) {
     const curT = Number(masterSubscriptionQuota.observedAt) || now;

@@ -653,3 +653,60 @@ test('#35 refinement: pricingCache rate change and #34 fork re-baseline invalida
   assert.equal(syncRes.status, 200);
   assert.deepEqual(JSON.parse((await rows(db))[0].baseline_json), { invalidatedAt: now });
 });
+
+test('quota_history records non-null percentages across sync and admin updates, deduplicates timestamps, and cleans null rows', async t => {
+  let now = current.observedAt;
+  const { db, request, sync, b } = await weeklyFamily(t, () => now);
+
+  // Seed legacy all-null dirty rows and verify board immediately filters them out.
+  await db.run(
+    'INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct) VALUES (?, ?, NULL, NULL, NULL, NULL)',
+    [now - 600_000, 'Google AI Ultra'],
+  );
+  const beforeBoard = await request('board');
+  assert.equal(beforeBoard.quotaHistory.length, 0);
+
+  // Manager sync persists flat normalized percentages and purges existing all-null rows.
+  await sync(b, 18, current);
+  const afterSyncRows = await db.all('SELECT * FROM quota_history ORDER BY recorded_at ASC');
+  assert.equal(afterSyncRows.length, 1);
+  assert.equal(afterSyncRows[0].recorded_at, now);
+  assert.equal(afterSyncRows[0].gemini_weekly_pct, 84);
+
+  // Admin master-quota update records a snapshot and deduplicates identical recorded_at timestamps.
+  await request('admin/master-quota', 'POST', {
+    planTier: 'Google AI Ultra',
+    source: 'manual',
+    observedAt: now,
+    gemini5hPct: 86.5,
+    geminiWeeklyPct: 84,
+    thirdParty5hPct: 100,
+    thirdPartyWeeklyPct: 99,
+  });
+  const dedupedRows = await db.all('SELECT * FROM quota_history ORDER BY recorded_at ASC');
+  assert.equal(dedupedRows.length, 1);
+  assert.equal(dedupedRows[0].gemini_5h_pct, 86.5);
+  assert.equal(dedupedRows[0].gemini_weekly_pct, 84);
+  assert.equal(dedupedRows[0].third_party_weekly_pct, 99);
+
+  // Subsequent admin update with a newer timestamp appends a second valid point.
+  now += 300_000;
+  await request('admin/master-quota', 'POST', {
+    planTier: 'Google AI Ultra',
+    source: 'manual',
+    observedAt: now,
+    gemini5hPct: 82,
+    geminiWeeklyPct: 83.2,
+    thirdParty5hPct: 100,
+    thirdPartyWeeklyPct: 99,
+  });
+  const board = await request('board');
+  assert.equal(board.quotaHistory.length, 2);
+  assert.deepEqual(
+    board.quotaHistory.map(p => [p.g5h, p.gWk, p.cWk]),
+    [
+      [86.5, 84, 99],
+      [82, 83.2, 99],
+    ],
+  );
+});

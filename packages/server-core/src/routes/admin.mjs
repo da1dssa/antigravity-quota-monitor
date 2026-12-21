@@ -1176,6 +1176,31 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
     );
     const settings = await loadSettings(db, envDefaults);
     const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now, activeMembersPre || []);
+    if (masterSubscriptionQuota?.configured) {
+      const qObsAt = Number(masterSubscriptionQuota.observedAt) || Number(norm.observedAt) || now;
+      const g5h = masterSubscriptionQuota.gemini?.fiveHourPct ?? null;
+      const gWk = masterSubscriptionQuota.gemini?.weeklyPct ?? null;
+      const c5h = masterSubscriptionQuota.thirdParty?.fiveHourPct ?? null;
+      const cWk = masterSubscriptionQuota.thirdParty?.weeklyPct ?? null;
+      const histStmts = [];
+      if (g5h !== null || gWk !== null || c5h !== null || cWk !== null) {
+        histStmts.push(
+          { sql: 'DELETE FROM quota_history WHERE recorded_at = ?', params: [qObsAt] },
+          {
+            sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct)
+                  VALUES (?, ?, ?, ?, ?, ?)`,
+            params: [qObsAt, masterSubscriptionQuota.planTier || norm.planTier || null, g5h, gWk, c5h, cWk],
+          },
+        );
+      }
+      histStmts.push({
+        sql: `DELETE FROM quota_history
+              WHERE recorded_at < ?
+                 OR (gemini_5h_pct IS NULL AND gemini_weekly_pct IS NULL AND third_party_5h_pct IS NULL AND third_party_weekly_pct IS NULL)`,
+        params: [now - 14 * 24 * 60 * 60 * 1000],
+      });
+      await runBatchedWrites(db, histStmts).catch(() => {});
+    }
     await recordPoolChanges(db, prevMasterQuota, masterSubscriptionQuota);
     await maybeAlertLowMasterQuota({ db, masterQuota: masterSubscriptionQuota, settings, now, fetchFn });
     if (masterSubscriptionQuota?.configured) {

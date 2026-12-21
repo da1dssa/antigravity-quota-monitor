@@ -1082,20 +1082,25 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
       }
       if (masterQuotaUpdated) {
         const qObsAt = Number(normSubQuota.observedAt) || now;
+        const g5h = normSubQuota.gemini5hPct ?? null;
+        const gWk = normSubQuota.geminiWeeklyPct ?? null;
+        const c5h = normSubQuota.thirdParty5hPct ?? null;
+        const cWk = normSubQuota.thirdPartyWeeklyPct ?? null;
+        if (g5h !== null || gWk !== null || c5h !== null || cWk !== null) {
+          writeStmts.push({
+            sql: 'DELETE FROM quota_history WHERE recorded_at = ?',
+            params: [qObsAt],
+          });
+          writeStmts.push({
+            sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct)
+                  VALUES (?, ?, ?, ?, ?, ?)`,
+            params: [qObsAt, normSubQuota.planTier || null, g5h, gWk, c5h, cWk],
+          });
+        }
         writeStmts.push({
-          sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct)
-                VALUES (?, ?, ?, ?, ?, ?)`,
-          params: [
-            qObsAt,
-            normSubQuota.planTier || null,
-            normSubQuota.gemini?.fiveHourPct ?? null,
-            normSubQuota.gemini?.weeklyPct ?? null,
-            normSubQuota.thirdParty?.fiveHourPct ?? null,
-            normSubQuota.thirdParty?.weeklyPct ?? null,
-          ],
-        });
-        writeStmts.push({
-          sql: 'DELETE FROM quota_history WHERE recorded_at < ?',
+          sql: `DELETE FROM quota_history
+                WHERE recorded_at < ?
+                   OR (gemini_5h_pct IS NULL AND gemini_weekly_pct IS NULL AND third_party_5h_pct IS NULL AND third_party_weekly_pct IS NULL)`,
           params: [now - 14 * 24 * 60 * 60 * 1000],
         });
       }
