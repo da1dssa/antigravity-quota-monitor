@@ -9172,3 +9172,46 @@ test('reconcileFamilySubscriptionQuota: fresh same-window observation within 2% 
   assert.equal(blocked.masterSubscriptionQuota.gemini.weeklyPct, 30.8);
   assert.equal(blocked.masterSubscriptionQuota.windowObservedAt['gemini-weekly'], olderAt);
 });
+
+test('reconcileFamilySubscriptionQuota: fresher verified master agy-usage reading corrects minor transient low-water dip', async () => {
+  const { reconcileFamilySubscriptionQuota } = await import('../packages/server-core/src/stats/quota-reconcile.mjs');
+  const now = Date.UTC(2026, 11, 22, 2, 15, 0);
+  const resetAt = now + 6 * 24 * 3_600_000;
+  const olderAt = now - 50 * 60_000;
+  const freshAt = now - 5_000;
+  const members = [
+    { id: 'mgr', name: 'Master', role: 'manager', active: 1, expected_email_hash: 'a'.repeat(64), last_account_status: 'verified' },
+    { id: 'm1', name: 'Peer', role: 'member', active: 1, expected_email_hash: 'b'.repeat(64), last_account_status: 'verified' },
+  ];
+  const rows = [
+    {
+      scope: 'master',
+      member_id: 'mgr',
+      plan_tier: 'Google AI Ultra',
+      gemini_weekly_pct: 90.9,
+      gemini_weekly_reset_at: resetAt,
+      gemini_weekly_observed_at: freshAt,
+      gemini_weekly_provider: 'agy-usage',
+      gemini_weekly_verified: 1,
+      source: 'agy-usage',
+      observed_at: freshAt,
+      updated_at: freshAt,
+    },
+    {
+      scope: 'member:m1',
+      member_id: 'm1',
+      plan_tier: 'Google AI Ultra',
+      gemini_weekly_pct: 90.3,
+      gemini_weekly_reset_at: resetAt,
+      gemini_weekly_observed_at: olderAt,
+      gemini_weekly_provider: 'agy-family-statusline',
+      gemini_weekly_verified: 1,
+      source: 'sync-verified',
+      observed_at: olderAt,
+      updated_at: olderAt,
+    },
+  ];
+  const { masterSubscriptionQuota } = reconcileFamilySubscriptionQuota(rows, members, now);
+  assert.equal(masterSubscriptionQuota.gemini.weeklyPct, 90.9);
+  assert.equal(masterSubscriptionQuota.windowObservedAt['gemini-weekly'], freshAt);
+});

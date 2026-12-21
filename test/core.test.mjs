@@ -3361,3 +3361,46 @@ test('Issue #50: lookupQuotaMultiplier, lookupDefaultQuotaMultiplier, variant bo
     assert.equal(sanitizeQuotaMultipliersMap(invalid).ok, false);
   }
 });
+
+test('pickFresherQuotaBucket allows fresh official agy-usage and post-grace statusline rebound while blocking short races', () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'agy-quota-rebound-'));
+  try {
+    const email = 'master@gmail.com';
+    const t0 = Date.UTC(2026, 11, 21, 17, 24, 53);
+    const resetIso = new Date(t0 + 6 * 24 * 3_600_000).toISOString();
+
+    // Seed transient lower statusline value (90.34%)
+    const seed = ingestStatusLineQuotaPayload(
+      { email, plan_tier: 'Google AI Ultra', quota: { 'gemini-weekly': { remaining_fraction: 0.9034, reset_time: resetIso } } },
+      { home: fakeHome, now: t0, source: 'agy-family-statusline' },
+    );
+    assert.equal(seed.quota.buckets['gemini-weekly'].remainingFraction, 0.9034);
+
+    // Within 5m race window, statusline higher reading keeps low-water 0.9034
+    const race = ingestStatusLineQuotaPayload(
+      { email, plan_tier: 'Google AI Ultra', quota: { 'gemini-weekly': { remaining_fraction: 0.9091, reset_time: resetIso } } },
+      { home: fakeHome, now: t0 + 2 * 60_000, source: 'agy-family-statusline' },
+    );
+    assert.equal(race.quota.buckets['gemini-weekly'].remainingFraction, 0.9034);
+
+    // Direct official agy-usage reading immediately supersedes stale low-water cache
+    const live = ingestStatusLineQuotaPayload(
+      { email, plan_tier: 'Google AI Ultra', quota: { 'gemini-weekly': { remaining_fraction: 0.9091, reset_time: resetIso } } },
+      { home: fakeHome, now: t0 + 3 * 60_000, source: 'agy-usage' },
+    );
+    assert.equal(live.quota.buckets['gemini-weekly'].remainingFraction, 0.9091);
+
+    // Lower again then recover via post-grace (>5m) official statusline within 5% rebound
+    ingestStatusLineQuotaPayload(
+      { email, plan_tier: 'Google AI Ultra', quota: { 'gemini-weekly': { remaining_fraction: 0.88, reset_time: resetIso } } },
+      { home: fakeHome, now: t0 + 4 * 60_000, source: 'agy-family-statusline' },
+    );
+    const recovered = ingestStatusLineQuotaPayload(
+      { email, plan_tier: 'Google AI Ultra', quota: { 'gemini-weekly': { remaining_fraction: 0.892, reset_time: resetIso } } },
+      { home: fakeHome, now: t0 + 10 * 60_000, source: 'agy-family-statusline' },
+    );
+    assert.equal(recovered.quota.buckets['gemini-weekly'].remainingFraction, 0.892);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});

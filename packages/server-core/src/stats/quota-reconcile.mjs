@@ -571,6 +571,33 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs, poolKey = '' }) {
       }
     }
 
+    // Allow a strictly fresher verified master live-usage reading (`agy-usage` / `agy-profile-usage`)
+    // to correct a transient low-water reading within minor official settlement rebound (<= 5%),
+    // while keeping non-master and generic sync anti-rollback guards intact.
+    const OFFICIAL_MASTER_LIVE_PROVIDERS = new Set(['agy-usage', 'agy-profile-usage']);
+    const authoritativeMasterLiveRef =
+      windowWinner.provider === 'manual'
+        ? null
+        : sameWindow.reduce(
+            (best, c) =>
+              c.isMaster &&
+              c.verified &&
+              OFFICIAL_MASTER_LIVE_PROVIDERS.has(c.provider) &&
+              c.observedAt > (best ? best.observedAt : windowWinner.observedAt) &&
+              c.effPct - windowWinner.effPct <= 5 + 1e-9
+                ? c
+                : best,
+            null,
+          );
+    if (authoritativeMasterLiveRef) {
+      return {
+        pct: authoritativeMasterLiveRef.effPct,
+        resetAt: authoritativeMasterLiveRef.rawReset,
+        winner: authoritativeMasterLiveRef,
+        outliers,
+      };
+    }
+
     // Preserve monotonic low-water pct against rollback while letting the freshest
     // verified automated same-window observation within minor backend jitter (<= 2%) refresh staleness.
     const freshJitterRef =

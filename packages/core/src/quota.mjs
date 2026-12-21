@@ -822,6 +822,10 @@ function normalizeBucketEntry(raw, observedAt, defaultSource = '') {
   };
 }
 
+const OFFICIAL_LIVE_USAGE_SOURCES = new Set(['agy-usage', 'agy-profile-usage']);
+const OFFICIAL_STATUSLINE_SOURCES = new Set(['agy-family-statusline', 'agy-profile-statusline']);
+const MAX_STATUSLINE_REBOUND_FRACTION = 0.05;
+
 function pickFresherQuotaBucket(incoming, cached, now) {
   if (cached && cached.observedAt > now) cached = null;
   if (!incoming) {
@@ -839,7 +843,22 @@ function pickFresherQuotaBucket(incoming, cached, now) {
   if (inTs && caTs) {
     if (caTs > inTs + RESET_TOLERANCE_MS) return cached;
     if (inTs > caTs + RESET_TOLERANCE_MS) return incoming;
-    return cached.remainingFraction < incoming.remainingFraction - 1e-6 ? cached : incoming;
+    if (incoming.remainingFraction > cached.remainingFraction + 1e-6) {
+      const cachedObs = Number(cached.observedAt) || 0;
+      const incomingObs = Number(incoming.observedAt) || now;
+      if (OFFICIAL_LIVE_USAGE_SOURCES.has(incoming.source) && incomingObs > cachedObs) {
+        return incoming;
+      }
+      if (
+        OFFICIAL_STATUSLINE_SOURCES.has(incoming.source) &&
+        incomingObs - cachedObs > EARLY_RESET_GRACE_MS &&
+        incoming.remainingFraction - cached.remainingFraction <= MAX_STATUSLINE_REBOUND_FRACTION + 1e-6
+      ) {
+        return incoming;
+      }
+      return cached;
+    }
+    return incoming;
   }
   if (!inTs && caTs && caTs > now && incoming.remainingFraction >= 0.999 && cached.remainingFraction < 0.999) {
     // Allow genuine early resets (incoming >5 min newer than cached) while still blocking short propagation races.
