@@ -38,7 +38,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
           <rect x="2" y="3.2" width="12" height="10.8" rx="2" stroke="currentColor" stroke-width="1.4"/>
           <path d="M2 6.5H14M5.3 1.8V4.2M10.7 1.8V4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
         </svg>
-        <span class="range-label" id="rangeLabel">今日</span>
+        <span class="range-label" id="rangeLabel">本周期</span>
         <span class="range-dates mono" id="rangeDates"></span>
         <svg class="range-chev" width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M4.5 6.5L8 10L11.5 6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -47,10 +47,10 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
       <div class="range-popover" id="rangePopover" role="dialog" aria-label="Date range">
         <div class="range-presets" id="periodPresets">
           <div class="range-presets-title" id="rangePresetsTitle">快捷范围</div>
-          <button type="button" data-p="today" class="active" data-i18n="today">今日</button>
+          <button type="button" data-p="today" data-i18n="today">今日</button>
           <button type="button" data-p="yesterday" id="presetYesterdayBtn">昨日</button>
           <button type="button" data-p="7d" data-i18n="week">近 7 天</button>
-          <button type="button" data-p="cycle" data-i18n="cycle">本周期</button>
+          <button type="button" data-p="cycle" class="active" data-i18n="cycle">本周期</button>
           <button type="button" data-p="30d" data-i18n="days30">30 天</button>
         </div>
         <div class="range-cal">
