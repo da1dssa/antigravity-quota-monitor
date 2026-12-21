@@ -468,7 +468,7 @@ export async function buildBoardPayload(
       prevTotalTokens += tok;
     }
 
-    if (b.bucket_hour_ms < win.startMs || b.bucket_hour_ms > win.endMs) continue;
+    if (!inWin) continue;
 
     if (!memberObj) continue;
 
