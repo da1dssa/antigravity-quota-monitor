@@ -2204,7 +2204,39 @@ export const STYLES_BASE = `  :root {
     text-decoration: line-through;
   }
   .qhist-svg-wrap {
-    min-height: 170px;
+    display: block;
+    width: 100%;
+    min-height: 200px;
+  }
+  .qhist-svg-wrap .svg-chart {
+    width: 100%;
+    height: 200px;
+    max-height: none;
+    aspect-ratio: auto;
+    display: block;
+    cursor: crosshair;
+  }
+  .qhist-svg-wrap .chart-tip {
+    right: auto;
+    top: 8px;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: var(--r-sm);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+    white-space: nowrap;
+    line-height: 1.5;
+  }
+  .qhist-tip-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .qhist-tip-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
   }
 
   /* Public Read-Only Anti-Tamper & Reconciliation Strip */

@@ -2366,8 +2366,12 @@ function renderModelBreakdown(d) {
         }
         const yAxis = computeAutoYAxis(activeVals);
         const ySpan = Math.max(0.5, yAxis.yMax - yAxis.yMin);
-        const W = 960, H = 190, padL = 44, padR = 16, padT = 14, padB = 26;
+        const wrapEl = qHistSvg.parentElement;
+        const W = Math.max(480, Math.round((wrapEl && wrapEl.clientWidth) || qHistSvg.clientWidth || 1200));
+        const H = 200;
+        const padL = 44, padR = 16, padT = 14, padB = 26;
         const plotW = W - padL - padR, plotH = H - padT - padB;
+        qHistSvg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
         const xOf = (t) => padL + Math.max(0, Math.min(1, (t - startTs) / Math.max(1, endTs - startTs))) * plotW;
         const yOf = (pct) => padT + (1 - Math.max(0, Math.min(1, (pct - yAxis.yMin) / ySpan))) * plotH;
         let svg = '';
@@ -2379,7 +2383,7 @@ function renderModelBreakdown(d) {
           svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--hairline)" stroke-dasharray="' + (isEdge ? '' : '3,3') + '" />';
           svg += '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="mono">' + pctLbl + '</text>';
         }
-        const ticks = rangeKey === '7d' ? 7 : 6;
+        const ticks = rangeKey === '7d' ? 7 : (W >= 1000 ? 8 : 6);
         for (let i = 0; i <= ticks; i++) {
           const ts = startTs + (spanMs * i) / ticks;
           const x = xOf(ts).toFixed(1);
@@ -2404,40 +2408,88 @@ function renderModelBreakdown(d) {
         drawSeries('cWk', '#10b981', false);
         drawSeries('g5h', '#3b82f6', true);
         drawSeries('gWk', '#f54e00', false);
-
-        for (let i = 0; i < pts.length; i++) {
-          const p = pts[i];
-          const x = xOf(p.t);
-          const prevX = i > 0 ? xOf(pts[i - 1].t) : padL;
-          const nextX = i < pts.length - 1 ? xOf(pts[i + 1].t) : W - padR;
-          const hitX = Math.max(padL, (x + prevX) / 2);
-          const hitW = Math.max(12, Math.min(W - padR, (x + nextX) / 2) - hitX);
-          svg += '<rect class="qhist-hit" data-idx="' + i + '" x="' + hitX.toFixed(1) + '" y="' + padT + '" width="' + hitW.toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:crosshair" />';
-        }
+        svg += '<line id="qhistCrosshair" x1="0" y1="' + padT + '" x2="0" y2="' + (H - padB) + '" stroke="var(--hairline-strong)" stroke-width="1" stroke-dasharray="3,3" style="display:none;pointer-events:none" />';
+        svg += '<g id="qhistFocusDots" style="display:none;pointer-events:none"></g>';
         qHistSvg.innerHTML = svg;
-        qHistSvg.querySelectorAll('.qhist-hit').forEach((rect) => {
-          rect.addEventListener('mouseenter', () => {
-            const p = pts[Number(rect.getAttribute('data-idx'))];
-            if (!p || !qHistTip) return;
-            const dt = new Date(p.t);
-            const tsStr = String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0') + ' ' +
-              String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
-            const rowsHtml = [
-              vis.gWk ? '<div>Gemini 周池: <strong>' + (p.gWk != null ? p.gWk + '%' : '—') + '</strong></div>' : '',
-              vis.g5h ? '<div>Gemini 5h: <strong>' + (p.g5h != null ? p.g5h + '%' : '—') + '</strong></div>' : '',
-              vis.cWk ? '<div>Claude 周池: <strong>' + (p.cWk != null ? p.cWk + '%' : '—') + '</strong></div>' : '',
-            ].join('');
-            qHistTip.innerHTML = '<div style="font-weight:600;margin-bottom:2px">' + tsStr + '</div>' + rowsHtml;
-            qHistTip.style.display = 'block';
-            const leftPct = Math.max(8, Math.min(82, ((xOf(p.t) / W) * 100)));
-            qHistTip.style.left = leftPct + '%';
-            qHistTip.style.top = '8px';
-          });
-          rect.addEventListener('mouseleave', () => {
-            if (qHistTip) qHistTip.style.display = 'none';
-          });
-        });
+
+        const crosshair = qHistSvg.querySelector('#qhistCrosshair');
+        const focusDots = qHistSvg.querySelector('#qhistFocusDots');
+        const seriesMeta = [
+          { key: 'gWk', label: 'Gemini 周池', color: '#f54e00' },
+          { key: 'g5h', label: 'Gemini 5h', color: '#3b82f6' },
+          { key: 'cWk', label: 'Claude 周池', color: '#10b981' },
+        ];
+        const hideTip = () => {
+          if (qHistTip) qHistTip.classList.remove('show');
+          if (crosshair) crosshair.style.display = 'none';
+          if (focusDots) focusDots.style.display = 'none';
+        };
+        const showPoint = (p) => {
+          if (!p || !qHistTip) return;
+          const px = xOf(p.t);
+          if (crosshair) {
+            crosshair.setAttribute('x1', px.toFixed(1));
+            crosshair.setAttribute('x2', px.toFixed(1));
+            crosshair.style.display = '';
+          }
+          if (focusDots) {
+            let dotsSvg = '';
+            for (const s of seriesMeta) {
+              if (!vis[s.key] || p[s.key] == null) continue;
+              dotsSvg += '<circle cx="' + px.toFixed(1) + '" cy="' + yOf(p[s.key]).toFixed(1) + '" r="5" fill="' + s.color + '" stroke="var(--surface-card)" stroke-width="2" />';
+            }
+            focusDots.innerHTML = dotsSvg;
+            focusDots.style.display = dotsSvg ? '' : 'none';
+          }
+          const dt = new Date(p.t);
+          const tsStr = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0') + ' ' +
+            String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0') + ':' + String(dt.getSeconds()).padStart(2, '0');
+          const rowsHtml = seriesMeta.map((s) => {
+            if (!vis[s.key]) return '';
+            const valStr = p[s.key] != null ? (Number(p[s.key]).toFixed(1).replace(/\.0$/, '') + '%') : '—';
+            return '<div class="qhist-tip-row"><span class="qhist-tip-label"><span class="dot" style="background:' + s.color + '"></span>' + s.label + '</span><strong>' + valStr + '</strong></div>';
+          }).join('');
+          qHistTip.innerHTML = '<div style="font-weight:600;margin-bottom:4px;color:var(--ink)">更新时间 ' + tsStr + '</div>' + rowsHtml;
+          qHistTip.classList.add('show');
+          const tipW = qHistTip.offsetWidth || 180;
+          const preferRight = px + 14 + tipW <= W - 6;
+          const leftPx = preferRight ? (px + 14) : Math.max(6, px - tipW - 14);
+          qHistTip.style.left = Math.round(leftPx) + 'px';
+          qHistTip.style.top = '8px';
+        };
+        qHistSvg.onmousemove = (ev) => {
+          const rect = qHistSvg.getBoundingClientRect();
+          if (!rect.width || !pts.length) return;
+          const mx = ((ev.clientX - rect.left) / rect.width) * W;
+          let best = pts[0];
+          let bestDist = Math.abs(xOf(pts[0].t) - mx);
+          for (let i = 1; i < pts.length; i++) {
+            const dist = Math.abs(xOf(pts[i].t) - mx);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = pts[i];
+            }
+          }
+          showPoint(best);
+        };
+        qHistSvg.onmouseleave = hideTip;
+        hideTip();
       };
+      window.__agfRenderQHist = renderQHist;
+      if (!window.__agfQHistResizeBound) {
+        window.__agfQHistResizeBound = true;
+        let qHistResizeTimer = null;
+        const scheduleQHistResize = () => {
+          if (qHistResizeTimer) clearTimeout(qHistResizeTimer);
+          qHistResizeTimer = setTimeout(() => {
+            if (typeof window.__agfRenderQHist === 'function') window.__agfRenderQHist();
+          }, 80);
+        };
+        window.addEventListener('resize', scheduleQHistResize);
+        if (typeof ResizeObserver === 'function' && qHistSvg.parentElement) {
+          new ResizeObserver(scheduleQHistResize).observe(qHistSvg.parentElement);
+        }
+      }
       if (qHistLegend && !qHistLegend.dataset.bound) {
         qHistLegend.dataset.bound = '1';
         qHistLegend.querySelectorAll('button[data-qseries]').forEach((btn) => {
