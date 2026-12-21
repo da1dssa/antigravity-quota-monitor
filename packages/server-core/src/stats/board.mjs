@@ -833,7 +833,10 @@ export async function buildBoardPayload(
       timezoneOffsetMin: Number(settings.timezoneOffsetMin) || 480,
       monthlyPlanCost,
       monthlyPlanCurrency,
-      pricingSource: settings.pricingCache?.source || 'builtin',
+      pricingSource:
+        settings.customPricing && Object.keys(settings.customPricing).length > 0
+          ? 'Antigravity Max'
+          : settings.pricingCache?.source || 'builtin',
       pricingCount: Object.keys(settings.pricingCache?.rates || {}).length,
       pricingUpdatedAt: settings.pricingCache?.fetchedAt || null,
       quotaMultipliers: buildPublicQuotaMultipliersSummary(settings),
