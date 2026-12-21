@@ -1,6 +1,8 @@
 # Antigravity 额度使用监控（Read-Only Monitor）
 
-> 本项目基于开源项目 [xy-tuoren/agy-family](https://github.com/xy-tuoren/agy-family)（MIT 协议）定制，新增 **`VIEW_ONLY_UI=1` 纯只读公开监控模式**：公开网页仅用于家庭组成员实时查看共享双池剩余额度、成员用量排行与 24h/按日走势，隐藏网页端所有管理后台、配置与操作入口。
+> 本项目基于开源项目 [xy-tuoren/agy-family](https://github.com/xy-tuoren/agy-family)（MIT 协议）定制，新增以下能力：
+> - **`VIEW_ONLY_UI=1` 纯只读公开监控模式**：公开网页仅用于家庭组成员实时查看共享双池剩余额度、成员用量排行与 24h/按日走势，隐藏网页端所有管理后台、配置与操作入口。
+> - **Antigravity Max 口径对齐**：支持导入 `Antigravity Max` 定价至 Tier 1 `customPricing` 并在页面展示；`period=cycle` 按 Gemini / Claude(GPT) 各自周额度重置时间（`weeklyResetAt - 7d`）分池切割，分开展示双池周重置倒计时；邮箱脱敏保留前 2 位与后 2 位（如 `ab***yz@gmail.com`）。
 >
 > - 部署与运维手册：[docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)
 > - 成员端 Antigravity 授权提示词：[docs/MEMBER_PROMPT.md](./docs/MEMBER_PROMPT.md)

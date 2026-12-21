@@ -4,6 +4,7 @@
 
 - **公开页面仅供查看**：隐藏网页端所有管理后台入口（`家庭组管理`）、邀请指南弹窗、CSV 导出、版本升级弹窗与主号配置跳转，家庭成员打开网址即可直接查看双池剩余额度、各成员用量排行与 24 小时/按日走势。
 - **不拦截任何成员对话**：默认保持仅统计查看模式，不开启超额锁定。
+- **Antigravity Max 口径对齐**：支持通过 Tier 1 `customPricing` 导入 `Antigravity Max` 模型费率并在看板展示来源；`period=cycle` 按 Gemini 与 Claude/GPT 各自官方周额度重置时间（`weeklyResetAt - 7d`）分池切割，并分开展示双池周重置倒计时；邮箱脱敏保留前 2 位 + `***` + 后 2 位。
 - **零依赖轻量自托管**：直接使用 Node.js 22+ 内置 `node:sqlite`，内存占用低（约 40–60 MB），适合单机 VPS + Caddy/Nginx HTTPS 反代部署。
 
 ---
@@ -55,7 +56,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=15X
+User=<your-linux-user>
 WorkingDirectory=/opt/agy-family
 EnvironmentFile=/etc/agy-family.env
 ExecStart=/usr/bin/node /opt/agy-family/packages/server-node/src/server.mjs
@@ -83,13 +84,19 @@ sudo systemctl status agy-family
 {
     https_port 8443
     auto_https disable_redirects
+    servers {
+        # 仅放行 TCP 8443 时禁用 HTTP/3，避免浏览器尝试 UDP QUIC 卡顿
+        protocols h1 h2
+    }
+}
+
+http://agy.<your-ip-dashed>.sslip.io {
+    redir https://agy.<your-ip-dashed>.sslip.io:8443{uri} 301
 }
 
 agy.<your-ip-dashed>.sslip.io:8443 {
     reverse_proxy 127.0.0.1:8787 {
         header_up Host {host}
-        header_up X-Forwarded-Proto {scheme}
-        header_up X-Forwarded-For {remote_host}
     }
 }
 ```
