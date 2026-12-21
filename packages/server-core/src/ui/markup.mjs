@@ -213,6 +213,18 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
     </div>
   </section>
 
+  <!-- Row 3: Public Read-Only Anti-Tamper & Reconciliation Monitor -->
+  <section class="panel-card audit-strip" id="publicAuditPanel">
+    <div class="panel-head">
+      <div class="panel-title-wrap">
+        <h2 class="panel-h2" id="publicAuditTitle">防篡改与对账监控（近 7 天）</h2>
+        <span class="panel-caption" id="publicAuditCaption">总池对账 · 删记录检测 · 换算率校验 · 多设备明细（仅脱敏展示）</span>
+      </div>
+      <span class="mono" id="publicAuditSummaryBadge" style="font-size:11.5px;color:var(--good)"></span>
+    </div>
+    <div class="audit-grid" id="publicAuditGrid"></div>
+  </section>
+
   <footer class="foot">
     <span data-i18n="privacyNote">隐私承诺：客户端仅只读扫描本地 SQLite 数值元数据，绝不上传 Prompt、代码、文件路径或 Google 凭据。</span>
     <span class="foot-right mono">

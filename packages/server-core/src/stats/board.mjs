@@ -846,6 +846,62 @@ export async function buildBoardPayload(
     };
   }
 
+  const memberNameById = new Map((membersRaw || []).map((m) => [m.id, m.name]));
+  const mapAuditEv = (ev) => ({
+    memberName: memberNameById.get(ev.member_id) || 'Unknown',
+    deviceTag: formatShortDeviceTag(ev.device_id),
+    kind: String(ev.kind || ''),
+    severity: String(ev.severity || 'warn'),
+    detectedAt: Number(ev.detected_at) || 0,
+  });
+  const wipeEvents = (integrityRows || [])
+    .filter((ev) => /wipe|rollback/i.test(String(ev.kind || '')))
+    .map(mapAuditEv);
+  const rateEvents = (integrityRows || [])
+    .filter((ev) => /underreport|outlier|anomaly|bypassed/i.test(String(ev.kind || '')))
+    .map(mapAuditEv);
+  const newDeviceEvents = (integrityRows || [])
+    .filter((ev) => String(ev.kind || '') === 'device.new')
+    .map(mapAuditEv);
+  const memberDevices = (membersRaw || []).map((m) => {
+    const devIds = new Set();
+    const knownEntry = knownDevicesByMember.get(m.id);
+    if (knownEntry) {
+      for (const did of knownEntry.ids) devIds.add(did);
+    }
+    const agg = byMember.get(m.id);
+    if (agg) {
+      for (const did of agg.devices) devIds.add(did);
+    }
+    const tags = Array.from(devIds)
+      .filter((id) => id && id !== ARCHIVED_DEVICE_ID)
+      .map((id) => formatShortDeviceTag(id));
+    return {
+      name: m.name,
+      deviceCount: tags.length,
+      tags,
+    };
+  });
+  const geminiUnattrPct = Number(subAlloc.pools?.gemini?.unattributedPct) || 0;
+  const thirdPartyUnattrPct = Number(subAlloc.pools?.thirdParty?.unattributedPct) || 0;
+  const publicAudit = {
+    windowDays: 7,
+    unattributed: {
+      geminiPct: roundPct(geminiUnattrPct),
+      thirdPartyPct: roundPct(thirdPartyUnattrPct),
+      maxPct: roundPct(Math.max(geminiUnattrPct, thirdPartyUnattrPct)),
+    },
+    wipeCount: wipeEvents.length,
+    wipeEvents: wipeEvents.slice(0, 6),
+    rateCount: rateEvents.length,
+    rateEvents: rateEvents.slice(0, 6),
+    newDeviceCount: newDeviceEvents.length,
+    newDeviceEvents: newDeviceEvents.slice(0, 6),
+    memberDevices,
+    totalDevices: memberDevices.reduce((sum, item) => sum + item.deviceCount, 0),
+    multiDeviceMembers: memberDevices.filter((item) => item.deviceCount > 1),
+  };
+
   return {
     boardTitle: settings.boardTitle,
     period: win.period,
@@ -958,6 +1014,7 @@ export async function buildBoardPayload(
     dailyTrend: dailyTrendList,
     modelBreakdown,
     creditsReconciliation,
+    publicAudit,
     masterSubscriptionQuota: publicMasterQuota,
   };
 }

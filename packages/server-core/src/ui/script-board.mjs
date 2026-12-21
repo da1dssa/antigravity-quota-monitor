@@ -2122,5 +2122,107 @@ function renderModelBreakdown(d) {
   } else {
     tokEl.innerHTML = '';
   }
+
+  // Public Read-Only Anti-Tamper & Reconciliation Monitor
+  const auditPanel = document.getElementById('publicAuditPanel');
+  const auditGrid = document.getElementById('publicAuditGrid');
+  const auditTitle = document.getElementById('publicAuditTitle');
+  const auditCaption = document.getElementById('publicAuditCaption');
+  const auditBadge = document.getElementById('publicAuditSummaryBadge');
+  if (auditPanel && auditGrid && d.publicAudit) {
+    const pa = d.publicAudit;
+    const unattr = pa.unattributed || { geminiPct: 0, thirdPartyPct: 0, maxPct: 0 };
+    const hasUnattr = unattr.maxPct > 0;
+    const hasWipe = (pa.wipeCount || 0) > 0;
+    const hasRate = (pa.rateCount || 0) > 0;
+    const hasMultiOrNew = (pa.newDeviceCount || 0) > 0 || (pa.multiDeviceMembers || []).length > 0;
+    const totalAlerts = (hasUnattr ? 1 : 0) + (pa.wipeCount || 0) + (pa.rateCount || 0);
+
+    if (auditTitle) {
+      auditTitle.textContent = lang === 'zh' ? '防篡改与对账监控（近 7 天）' : 'Anti-Tamper & Reconciliation (7d)';
+    }
+    if (auditCaption) {
+      auditCaption.textContent = lang === 'zh'
+        ? '总池对账 · 删记录检测 · 换算率校验 · 多设备明细（仅脱敏展示）'
+        : 'Pool reconciliation · Wipe detection · Rate check · Device overview';
+    }
+    if (auditBadge) {
+      auditBadge.style.color = totalAlerts > 0 ? 'var(--danger)' : (hasMultiOrNew ? 'var(--warn)' : 'var(--good)');
+      auditBadge.textContent = totalAlerts > 0
+        ? (lang === 'zh' ? '发现 ' + totalAlerts + ' 项异常' : totalAlerts + ' alert(s)')
+        : (lang === 'zh' ? '账目正常 · 无异常' : 'All clear');
+    }
+
+    const fmtEvList = (list) => (list || [])
+      .slice(0, 3)
+      .map((ev) => esc(ev.memberName) + (ev.deviceTag ? ' ' + esc(ev.deviceTag) : ''))
+      .join(' · ');
+
+    const devSummary = (pa.memberDevices || [])
+      .map((item) => {
+        const tagText = item.tags && item.tags.length ? item.tags.join('/') : (lang === 'zh' ? '未接入' : 'none');
+        return esc(item.name) + ' (' + item.deviceCount + (item.tags && item.tags.length ? ' · ' + esc(tagText) : '') + ')';
+      })
+      .join(' · ');
+
+    const tiles = [
+      {
+        cls: hasUnattr ? 'is-danger' : '',
+        head: lang === 'zh' ? '未归因掉额' : 'Unattributed Drop',
+        tag: hasUnattr ? (lang === 'zh' ? '疑似漏报/未装插件' : 'Check') : (lang === 'zh' ? '吻合' : 'OK'),
+        valCls: hasUnattr ? 'danger' : 'ok',
+        val: hasUnattr
+          ? ('Gemini ' + unattr.geminiPct + '% · Claude ' + unattr.thirdPartyPct + '%')
+          : (lang === 'zh' ? '0% · 账目吻合' : '0% · Matched'),
+        sub: hasUnattr
+          ? (lang === 'zh' ? '官方总池掉额大于全员上报总和，可能存在未装插件的设备' : 'Official pool drop exceeds reported family total')
+          : (lang === 'zh' ? 'Gemini 与 Claude 总池掉额均与上报用量对齐' : 'Official drops align with reported member usage'),
+      },
+      {
+        cls: hasWipe ? 'is-danger' : '',
+        head: lang === 'zh' ? '删记录 / 数据回滚' : 'Wipe / Rollback',
+        tag: hasWipe ? (lang === 'zh' ? '高危' : 'Risk') : (lang === 'zh' ? '正常' : 'OK'),
+        valCls: hasWipe ? 'danger' : 'ok',
+        val: hasWipe
+          ? (pa.wipeCount + (lang === 'zh' ? ' 次异常' : ' event(s)'))
+          : (lang === 'zh' ? '0 次 · 正常' : '0 · Clean'),
+        sub: hasWipe
+          ? ((lang === 'zh' ? '涉及：' : 'Involved: ') + fmtEvList(pa.wipeEvents))
+          : (lang === 'zh' ? '近 7 天未检测到删除会话库或里程表倒退' : 'No DB wipe or odometer rollback detected in 7d'),
+      },
+      {
+        cls: hasRate ? 'is-warn' : '',
+        head: lang === 'zh' ? '异常换算率 / 缩水' : 'Rate / Outlier',
+        tag: hasRate ? (lang === 'zh' ? '待查' : 'Warn') : (lang === 'zh' ? '正常' : 'OK'),
+        valCls: hasRate ? 'warn' : 'ok',
+        val: hasRate
+          ? (pa.rateCount + (lang === 'zh' ? ' 次异常' : ' event(s)'))
+          : (lang === 'zh' ? '0 次 · 正常' : '0 · Clean'),
+        sub: hasRate
+          ? ((lang === 'zh' ? '涉及：' : 'Involved: ') + fmtEvList(pa.rateEvents))
+          : (lang === 'zh' ? '近 7 天无缩水上报、离群值或绕过锁定记录' : 'No underreport, outlier, or lock bypass in 7d'),
+      },
+      {
+        cls: hasMultiOrNew ? 'is-warn' : '',
+        head: lang === 'zh' ? '设备与陌生接入' : 'Devices & New Hosts',
+        tag: (pa.newDeviceCount || 0) > 0
+          ? (lang === 'zh' ? '新增 ' + pa.newDeviceCount : '+' + pa.newDeviceCount + ' new')
+          : (lang === 'zh' ? '共 ' + (pa.totalDevices || 0) + ' 台' : (pa.totalDevices || 0) + ' total'),
+        valCls: hasMultiOrNew ? 'warn' : 'ok',
+        val: (pa.multiDeviceMembers || []).length > 0
+          ? (lang === 'zh' ? (pa.totalDevices || 0) + ' 台 · 含多设备成员' : (pa.totalDevices || 0) + ' devices · multi-host')
+          : (lang === 'zh' ? (pa.totalDevices || 0) + ' 台 · 一人一机' : (pa.totalDevices || 0) + ' devices'),
+        sub: devSummary || (lang === 'zh' ? '暂无已接入设备' : 'No synced devices yet'),
+      },
+    ];
+
+    auditGrid.innerHTML = tiles.map((tile) =>
+      '<div class="audit-tile ' + tile.cls + '">' +
+        '<div class="audit-tile-head"><span>' + esc(tile.head) + '</span><span class="mono">' + esc(tile.tag) + '</span></div>' +
+        '<div class="audit-tile-val mono ' + tile.valCls + '">' + esc(tile.val) + '</div>' +
+        '<div class="audit-tile-sub mono">' + tile.sub + '</div>' +
+      '</div>',
+    ).join('');
+  }
 }
 `;
