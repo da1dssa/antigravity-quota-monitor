@@ -251,13 +251,23 @@ export async function buildBoardPayload(
   const { masterSubscriptionQuota, memberQuotasById } = reconcileFamilySubscriptionQuota(subQuotaRows, membersRaw, now);
 
   // Align `period=cycle` with Antigravity Max per-pool weekly quota windows (`weeklyResetAt - 7d`),
-  // so usage before a pool's weekly reset is never mixed into the active weekly quota cycle.
+  // so usage before a pool's weekly reset (or tier upgrade reset) is never mixed into the active weekly quota cycle.
   let subCycleWindow = null;
   if (win.period === 'cycle' && masterSubscriptionQuota?.configured) {
-    const gResetAt = Number(masterSubscriptionQuota.gemini?.weeklyResetAt) || 0;
-    const tpResetAt = Number(masterSubscriptionQuota.thirdParty?.weeklyResetAt) || 0;
-    const gStartHour = gResetAt > now ? Math.floor((gResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS : null;
-    const tpStartHour = tpResetAt > now ? Math.floor((tpResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS : null;
+    const resolvePoolCycleStart = (fam) => {
+      if (!fam) return null;
+      const resetAt = Number(fam.weeklyResetAt) || 0;
+      const pct = fam.weeklyPct != null ? Number(fam.weeklyPct) : null;
+      if (resetAt > now) {
+        return Math.round((resetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
+      }
+      if (pct != null && pct >= 100) {
+        return now + HOUR_MS;
+      }
+      return null;
+    };
+    const gStartHour = resolvePoolCycleStart(masterSubscriptionQuota.gemini);
+    const tpStartHour = resolvePoolCycleStart(masterSubscriptionQuota.thirdParty);
     const activeStarts = [gStartHour, tpStartHour].filter((v) => v != null);
     if (activeStarts.length > 0) {
       const earliestStart = Math.min(...activeStarts);
@@ -266,7 +276,7 @@ export async function buildBoardPayload(
         thirdPartyStartHour: tpStartHour,
         fallbackStartHour: earliestStart,
       };
-      win.startMs = earliestStart;
+      win.startMs = Math.min(earliestStart, now);
     }
   }
 
