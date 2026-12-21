@@ -24,6 +24,7 @@ import {
   roundUsd,
 } from './pricing-format.mjs';
 import {
+  classifyQuotaPoolForModel,
   computeSubscriptionQuotaAllocation,
   evaluateQuotaProgress,
   loadAllSubscriptionQuotas,
@@ -247,6 +248,27 @@ export async function buildBoardPayload(
   const versionBlockedRows = effectiveMinClientVersion ? boardReadResults[8] || [] : [];
 
   const quotasMap = resolveFamilyQuotas(membersRaw);
+  const { masterSubscriptionQuota, memberQuotasById } = reconcileFamilySubscriptionQuota(subQuotaRows, membersRaw, now);
+
+  // Align `period=cycle` with Antigravity Max per-pool weekly quota windows (`weeklyResetAt - 7d`),
+  // so usage before a pool's weekly reset is never mixed into the active weekly quota cycle.
+  let subCycleWindow = null;
+  if (win.period === 'cycle' && masterSubscriptionQuota?.configured) {
+    const gResetAt = Number(masterSubscriptionQuota.gemini?.weeklyResetAt) || 0;
+    const tpResetAt = Number(masterSubscriptionQuota.thirdParty?.weeklyResetAt) || 0;
+    const gStartHour = gResetAt > now ? Math.floor((gResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS : null;
+    const tpStartHour = tpResetAt > now ? Math.floor((tpResetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS : null;
+    const activeStarts = [gStartHour, tpStartHour].filter((v) => v != null);
+    if (activeStarts.length > 0) {
+      const earliestStart = Math.min(...activeStarts);
+      subCycleWindow = {
+        geminiStartHour: gStartHour,
+        thirdPartyStartHour: tpStartHour,
+        fallbackStartHour: earliestStart,
+      };
+      win.startMs = earliestStart;
+    }
+  }
 
   const knownDevicesByMember = new Map();
   const retiredDevicesByMember = new Map();
@@ -392,7 +414,17 @@ export async function buildBoardPayload(
     const inTrend = b.bucket_hour_ms >= trendStartMs && b.bucket_hour_ms <= trendEndMs;
     const inCycle = b.bucket_hour_ms >= cycleInfo.cycleStartMs;
     const inPrev = b.bucket_hour_ms >= prevStartMs && b.bucket_hour_ms <= prevEndMs;
-    const inWin = b.bucket_hour_ms >= win.startMs && b.bucket_hour_ms <= win.endMs;
+    let inWin = b.bucket_hour_ms >= win.startMs && b.bucket_hour_ms <= win.endMs;
+    if (subCycleWindow) {
+      const poolKey = classifyQuotaPoolForModel(normalizeModelName(b.model));
+      const poolStart =
+        poolKey === 'gemini' && subCycleWindow.geminiStartHour != null
+          ? subCycleWindow.geminiStartHour
+          : poolKey === 'thirdParty' && subCycleWindow.thirdPartyStartHour != null
+            ? subCycleWindow.thirdPartyStartHour
+            : subCycleWindow.fallbackStartHour;
+      inWin = b.bucket_hour_ms >= poolStart && b.bucket_hour_ms <= win.endMs;
+    }
     if (!inHourly && !inTrend && !inCycle && !inPrev && !inWin) continue;
 
     const inp = Number(b.input_tokens) || 0;
@@ -522,7 +554,6 @@ export async function buildBoardPayload(
   const monthlyPlanCurrency = ['USD', 'CNY', 'EUR', 'JPY'].includes(String(settings.monthlyPlanCurrency || 'USD').toUpperCase())
     ? String(settings.monthlyPlanCurrency || 'USD').toUpperCase()
     : 'USD';
-  const { masterSubscriptionQuota, memberQuotasById } = reconcileFamilySubscriptionQuota(subQuotaRows, membersRaw, now);
   const poolTotalCredits = masterSubscriptionQuota.configured ? 0 : Math.max(0, Number(settings.poolTotalCredits) || 0);
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
   const activeMemberCount = (membersRaw || []).length;
