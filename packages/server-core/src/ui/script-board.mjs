@@ -1660,6 +1660,12 @@ function renderBoard(d, opts) {
   };
   const gMq = mq?.gemini || {};
   const tpMq = mq?.thirdParty || {};
+  const gWkReset = mq?.configured && gMq.weeklyResetAt && Number(gMq.weeklyResetInMs) > 0
+    ? { resetAt: Number(gMq.weeklyResetAt), resetInMs: Number(gMq.weeklyResetInMs) }
+    : null;
+  const tpWkReset = mq?.configured && tpMq.weeklyResetAt && Number(tpMq.weeklyResetInMs) > 0
+    ? { resetAt: Number(tpMq.weeklyResetAt), resetInMs: Number(tpMq.weeklyResetInMs) }
+    : null;
   const next5h = mq?.configured
     ? pickNextReset(gMq.fiveHourResetAt, gMq.fiveHourResetInMs, tpMq.fiveHourResetAt, tpMq.fiveHourResetInMs)
     : null;
@@ -1668,7 +1674,22 @@ function renderBoard(d, opts) {
     : null;
   const has5hData = Boolean(mq?.configured && (gMq.fiveHourPct != null || tpMq.fiveHourPct != null));
   const hasWkData = Boolean(mq?.configured && (gMq.weeklyPct != null || tpMq.weeklyPct != null));
-  const subResetCd = nextWk ? fmtResetCountdown(nextWk.resetInMs) : (isSubMode ? fmtResetCountdown(s.quotaResetInMs) : '');
+  const subResetPartsZh = [];
+  const subResetPartsEn = [];
+  if (gWkReset) {
+    subResetPartsZh.push('Gemini 周额度 ' + fmtResetCountdown(gWkReset.resetInMs) + ' 后重置');
+    subResetPartsEn.push('Gemini wk resets in ' + fmtResetCountdown(gWkReset.resetInMs));
+  }
+  if (tpWkReset) {
+    subResetPartsZh.push('Claude/GPT 周额度 ' + fmtResetCountdown(tpWkReset.resetInMs) + ' 后重置');
+    subResetPartsEn.push('Claude/GPT wk resets in ' + fmtResetCountdown(tpWkReset.resetInMs));
+  }
+  const subResetTextZh = subResetPartsZh.length
+    ? subResetPartsZh.join(' · ')
+    : (isSubMode && s.quotaResetInMs ? '主号周额度 ' + fmtResetCountdown(s.quotaResetInMs) + ' 后自动重置' : '限额随主号周额度自动重置');
+  const subResetTextEn = subResetPartsEn.length
+    ? subResetPartsEn.join(' · ')
+    : (isSubMode && s.quotaResetInMs ? 'weekly quota resets in ' + fmtResetCountdown(s.quotaResetInMs) : 'auto-resets with master quota');
   const heroResetEl = document.getElementById('heroPacingReset');
   if (heroResetEl) {
     if (mq?.configured && (has5hData || hasWkData)) {
@@ -1686,12 +1707,17 @@ function renderBoard(d, opts) {
         }
       }
       if (hasWkData) {
-        const wkLblShort = lang === 'zh' ? '周 ' : 'Wk ';
-        if (nextWk) {
-          const cdW = fmtResetCountdown(nextWk.resetInMs);
-          const tmW = fmtResetTimeShort(nextWk.resetAt, true);
-          parts.push(wkLblShort + cdW + ' (' + tmW + ')');
-          tipParts.push((lang === 'zh' ? '周额度重置：' : 'Weekly reset: ') + new Date(nextWk.resetAt).toLocaleString() + ' (' + cdW + ')');
+        if (gWkReset || tpWkReset) {
+          if (gWkReset) {
+            const cdG = fmtResetCountdown(gWkReset.resetInMs);
+            parts.push((lang === 'zh' ? 'Gemini周 ' : 'Gem Wk ') + cdG);
+            tipParts.push((lang === 'zh' ? 'Gemini 周额度重置：' : 'Gemini weekly reset: ') + new Date(gWkReset.resetAt).toLocaleString() + ' (' + cdG + ')');
+          }
+          if (tpWkReset) {
+            const cdTp = fmtResetCountdown(tpWkReset.resetInMs);
+            parts.push((lang === 'zh' ? 'Claude周 ' : 'Claude Wk ') + cdTp);
+            tipParts.push((lang === 'zh' ? 'Claude/GPT 周额度重置：' : 'Claude/GPT weekly reset: ') + new Date(tpWkReset.resetAt).toLocaleString() + ' (' + cdTp + ')');
+          }
         } else {
           parts.push(lang === 'zh' ? '周 满额' : 'Wk full');
           tipParts.push(lang === 'zh' ? '周额度：满额待触发' : 'Weekly quota: full / ready');
@@ -1912,12 +1938,13 @@ function renderBoard(d, opts) {
             esc(lang === 'zh' ? '部分额度待核验 · 点击查看' : 'Check quota freshness') +
           '</span></div>',
         );
-      } else if (next5h || nextWk) {
+      } else if (next5h || gWkReset || tpWkReset) {
         const resetCls = mq.status === 'limited' ? ' danger' : (mq.status === 'low' ? ' warn' : '');
         rows.push(
           '<div class="mq-sub-row">' +
-            (next5h ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? '5h重置 ' : '5h reset ') + fmtResetTimeShort(next5h.resetAt, false)) + '</span>' : '') +
-            (nextWk ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? '周重置 ' : 'Wk reset ') + fmtResetTimeShort(nextWk.resetAt, true)) + '</span>' : '') +
+            (next5h ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? '5h重置 ' : '5h ') + fmtResetTimeShort(next5h.resetAt, false)) + '</span>' : '') +
+            (gWkReset ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? 'Gemini周 ' : 'Gem wk ') + fmtResetTimeShort(gWkReset.resetAt, true)) + '</span>' : '') +
+            (tpWkReset ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? 'Claude周 ' : 'Claude wk ') + fmtResetTimeShort(tpWkReset.resetAt, true)) + '</span>' : '') +
           '</div>',
         );
       }
@@ -1941,8 +1968,8 @@ function renderBoard(d, opts) {
   // Rules caption in Member Panel Header
   document.getElementById('rulesLine').textContent = isSubMode
     ? (lang === 'zh'
-        ? '上限 ' + maxSeats + ' 人 · ' + (subResetCd ? '主号周额度 ' + subResetCd + ' 后自动重置' : '限额随主号周额度自动重置') + '（历史用量保留）· 点击成员展开'
-        : 'Max ' + maxSeats + ' · ' + (subResetCd ? 'weekly quota resets in ' + subResetCd : 'auto-resets with master quota') + ' (history kept) · click row to expand')
+        ? '上限 ' + maxSeats + ' 人 · ' + subResetTextZh + '（历史用量保留）· 点击成员展开'
+        : 'Max ' + maxSeats + ' · ' + subResetTextEn + ' (history kept) · click row to expand')
     : (lang === 'zh'
         ? '上限 ' + maxSeats + ' 人 · 限额随主号周额度自动重置（历史用量保留）· 点击表头排序 / 点击成员展开'
         : 'Max ' + maxSeats + ' · limits reset with master quota (history kept) · click row to expand');
