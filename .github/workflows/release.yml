@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Verify version parity across packages & git tag
+        run: |
+          npm run version:check
+          VER=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v${VER}" ]; then
+            echo "Error: git tag ${GITHUB_REF_NAME} does not match package.json version v${VER}" >&2
+            exit 1
+          fi
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v${VER}"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "agy-family ${TAG}" \
+              --generate-notes
+          fi
+
+      - name: Publish CLI package to npm (supports OIDC Trusted Publishing or NPM_TOKEN)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_OIDC_PUBLISH: ${{ vars.NPM_OIDC_PUBLISH }}
+        run: |
+          if [ "$NPM_OIDC_PUBLISH" = "true" ]; then
+            npm install -g npm@latest
+            npm --version
+            unset NODE_AUTH_TOKEN
+            npm publish --provenance --access public
+          elif [ -n "$NODE_AUTH_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
+            npm publish --provenance --access public
+            rm -f .npmrc
+          else
+            echo "Neither NPM_OIDC_PUBLISH=true nor NPM_TOKEN is configured; skipping npm publish."
+          fi
