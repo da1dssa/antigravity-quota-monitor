@@ -2272,5 +2272,105 @@ function renderModelBreakdown(d) {
       '</div>',
     ).join('');
   }
+
+  // Official Shared Quota History Curve (24h / 7d)
+  const qHistPanel = document.getElementById('quotaHistoryPanel');
+  const qHistSvg = document.getElementById('quotaHistoryChart');
+  const qHistTip = document.getElementById('quotaHistoryTip');
+  const qHistTabs = document.getElementById('quotaHistoryRangeTabs');
+  if (qHistPanel && qHistSvg) {
+    const rawPts = Array.isArray(d.quotaHistory) ? d.quotaHistory : [];
+    if (!rawPts.length) {
+      qHistPanel.style.display = 'none';
+    } else {
+      qHistPanel.style.display = '';
+      if (!window.__agfQHistRange) window.__agfQHistRange = '24h';
+      const renderQHist = () => {
+        const rangeKey = window.__agfQHistRange || '24h';
+        const spanMs = rangeKey === '7d' ? 7 * 86400_000 : 24 * 3600_000;
+        const endTs = Math.max(Date.now(), rawPts[rawPts.length - 1].t);
+        const startTs = endTs - spanMs;
+        let pts = rawPts.filter((p) => p.t >= startTs);
+        if (!pts.length) pts = rawPts.slice(-1);
+        const W = 960, H = 190, padL = 38, padR = 16, padT = 14, padB = 26;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const xOf = (t) => padL + Math.max(0, Math.min(1, (t - startTs) / Math.max(1, endTs - startTs))) * plotW;
+        const yOf = (pct) => padT + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
+        let svg = '';
+        for (const pct of [0, 25, 50, 75, 100]) {
+          const y = yOf(pct).toFixed(1);
+          svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--hairline)" stroke-dasharray="' + (pct === 0 || pct === 100 ? '' : '3,3') + '" />';
+          svg += '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="mono">' + pct + '%</text>';
+        }
+        const ticks = rangeKey === '7d' ? 7 : 6;
+        for (let i = 0; i <= ticks; i++) {
+          const ts = startTs + (spanMs * i) / ticks;
+          const x = xOf(ts).toFixed(1);
+          const dt = new Date(ts);
+          const lbl = rangeKey === '7d'
+            ? (String(dt.getMonth() + 1).padStart(2, '0') + '/' + String(dt.getDate()).padStart(2, '0'))
+            : (String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'));
+          svg += '<text x="' + x + '" y="' + (H - 7) + '" text-anchor="middle" fill="var(--muted)" font-size="10" class="mono">' + lbl + '</text>';
+        }
+        const drawSeries = (key, color, dashed) => {
+          const valid = pts.filter((p) => p[key] != null);
+          if (!valid.length) return;
+          if (valid.length >= 2) {
+            const dAttr = valid.map((p, idx) => (idx === 0 ? 'M' : 'L') + xOf(p.t).toFixed(1) + ',' + yOf(p[key]).toFixed(1)).join(' ');
+            svg += '<path d="' + dAttr + '" fill="none" stroke="' + color + '" stroke-width="2" ' + (dashed ? 'stroke-dasharray="5,3" ' : '') + 'stroke-linejoin="round" stroke-linecap="round" />';
+          }
+          for (const p of valid) {
+            svg += '<circle cx="' + xOf(p.t).toFixed(1) + '" cy="' + yOf(p[key]).toFixed(1) + '" r="3.2" fill="' + color + '" stroke="var(--surface-card)" stroke-width="1.2" />';
+          }
+        };
+        drawSeries('cWk', '#10b981', false);
+        drawSeries('g5h', '#3b82f6', true);
+        drawSeries('gWk', '#f54e00', false);
+
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const x = xOf(p.t);
+          const prevX = i > 0 ? xOf(pts[i - 1].t) : padL;
+          const nextX = i < pts.length - 1 ? xOf(pts[i + 1].t) : W - padR;
+          const hitX = Math.max(padL, (x + prevX) / 2);
+          const hitW = Math.max(12, Math.min(W - padR, (x + nextX) / 2) - hitX);
+          svg += '<rect class="qhist-hit" data-idx="' + i + '" x="' + hitX.toFixed(1) + '" y="' + padT + '" width="' + hitW.toFixed(1) + '" height="' + plotH + '" fill="transparent" style="cursor:crosshair" />';
+        }
+        qHistSvg.innerHTML = svg;
+        qHistSvg.querySelectorAll('.qhist-hit').forEach((rect) => {
+          rect.addEventListener('mouseenter', () => {
+            const p = pts[Number(rect.getAttribute('data-idx'))];
+            if (!p || !qHistTip) return;
+            const dt = new Date(p.t);
+            const tsStr = String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0') + ' ' +
+              String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+            qHistTip.innerHTML =
+              '<div style="font-weight:600;margin-bottom:2px">' + tsStr + '</div>' +
+              '<div>Gemini 周池: <strong>' + (p.gWk != null ? p.gWk + '%' : '—') + '</strong></div>' +
+              '<div>Gemini 5h: <strong>' + (p.g5h != null ? p.g5h + '%' : '—') + '</strong></div>' +
+              '<div>Claude 周池: <strong>' + (p.cWk != null ? p.cWk + '%' : '—') + '</strong></div>';
+            qHistTip.style.display = 'block';
+            const leftPct = Math.max(8, Math.min(82, ((xOf(p.t) / W) * 100)));
+            qHistTip.style.left = leftPct + '%';
+            qHistTip.style.top = '8px';
+          });
+          rect.addEventListener('mouseleave', () => {
+            if (qHistTip) qHistTip.style.display = 'none';
+          });
+        });
+      };
+      if (qHistTabs && !qHistTabs.dataset.bound) {
+        qHistTabs.dataset.bound = '1';
+        qHistTabs.querySelectorAll('button[data-qrange]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            window.__agfQHistRange = btn.getAttribute('data-qrange') || '24h';
+            qHistTabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+            renderQHist();
+          });
+        });
+      }
+      renderQHist();
+    }
+  }
 }
 `;

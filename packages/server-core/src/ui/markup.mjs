@@ -216,6 +216,33 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
     </div>
   </section>
 
+  <!-- Row 2.5: Official Shared Quota Remaining History Curve -->
+  <section class="panel-card quota-hist-strip" id="quotaHistoryPanel" style="display:none">
+    <div class="panel-head">
+      <div class="panel-title-wrap">
+        <h2 class="panel-h2" id="quotaHistoryTitle">官方共享额度历史曲线</h2>
+        <span class="panel-caption" id="quotaHistoryCaption">悬停节点查看精确时间与剩余 % · 陡降而成员无上报即异常掉额</span>
+      </div>
+      <div class="qhist-head-right">
+        <div class="qhist-legend mono" id="quotaHistoryLegend">
+          <span class="legend-item"><span class="dot" style="background:#f54e00"></span>Gemini 周池</span>
+          <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>Gemini 5h</span>
+          <span class="legend-item"><span class="dot" style="background:#10b981"></span>Claude 周池</span>
+        </div>
+        <div class="seg-group" id="quotaHistoryRangeTabs">
+          <button type="button" data-qrange="24h" class="active">24 小时</button>
+          <button type="button" data-qrange="7d">近 7 天</button>
+        </div>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="svg-wrap qhist-svg-wrap">
+        <div class="chart-tip mono" id="quotaHistoryTip"></div>
+        <svg class="svg-chart" id="quotaHistoryChart" viewBox="0 0 960 190"></svg>
+      </div>
+    </div>
+  </section>
+
   <!-- Row 3: Public Read-Only Anti-Tamper & Reconciliation Monitor -->
   <section class="panel-card audit-strip" id="publicAuditPanel">
     <div class="panel-head">

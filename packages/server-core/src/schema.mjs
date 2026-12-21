@@ -22,7 +22,7 @@ export const MAX_FAMILY_MEMBERS = 6;
 // 2026-12-17.1 = weekly pool baseline for provisional allocation.
 // 2026-12-18.1 = member_devices.downgraded_at & retired_at, one-time device backfill, and composite query indexes.
 // 2026-12-20.1 = one-time Gemini pool watermark/solo calibration for built-in Carbon 3x quotaMultiplier (#50).
-export const SCHEMA_VERSION = '2026-12-20.1';
+export const SCHEMA_VERSION = '2026-12-22.1';
 export const SCHEMA_VERSION_SETTING_KEY = 'schema_version';
 export const QUOTA_REFRESH_KEY = 'master_quota_refresh';
 export const DEVICES_BACKFILLED_KEY = 'devices_backfilled_v1';
@@ -217,6 +217,16 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     updated_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_subscription_quotas_updated ON subscription_quotas (updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS quota_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded_at INTEGER NOT NULL,
+    plan_tier TEXT,
+    gemini_5h_pct REAL,
+    gemini_weekly_pct REAL,
+    third_party_5h_pct REAL,
+    third_party_weekly_pct REAL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_quota_history_recorded_at ON quota_history (recorded_at)`,
   `CREATE TABLE IF NOT EXISTS auth_failures (
     bucket TEXT PRIMARY KEY,
     failures INTEGER NOT NULL,

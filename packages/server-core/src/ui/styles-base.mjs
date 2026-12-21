@@ -2163,6 +2163,27 @@ export const STYLES_BASE = `  :root {
     .weekly-usd-banner { grid-template-columns: 1fr; }
   }
 
+  /* Official Shared Quota History Curve */
+  .quota-hist-strip {
+    margin-top: 14px;
+  }
+  .qhist-head-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .qhist-legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .qhist-svg-wrap {
+    min-height: 170px;
+  }
+
   /* Public Read-Only Anti-Tamper & Reconciliation Strip */
   .audit-strip {
     margin-top: 14px;

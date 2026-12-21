@@ -229,6 +229,11 @@ export async function buildBoardPayload(
       sql: 'SELECT id, balance, note, recorded_at FROM credit_snapshots ORDER BY recorded_at DESC LIMIT 12',
       optional: true,
     },
+    {
+      sql: 'SELECT recorded_at, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct FROM quota_history WHERE recorded_at >= ? ORDER BY recorded_at ASC LIMIT 1200',
+      params: [now - 7 * DAY_MS],
+      optional: true,
+    },
   ];
   if (effectiveMinClientVersion) {
     boardReadStmts.push({
@@ -245,7 +250,8 @@ export async function buildBoardPayload(
   const rawSubPoolChanges = boardReadResults[5] || [];
   const rawSubDropSnapshots = boardReadResults[6] || [];
   const creditSnapshotRows = boardReadResults[7] || [];
-  const versionBlockedRows = effectiveMinClientVersion ? boardReadResults[8] || [] : [];
+  const rawQuotaHistoryRows = boardReadResults[8] || [];
+  const versionBlockedRows = effectiveMinClientVersion ? boardReadResults[9] || [] : [];
 
   const quotasMap = resolveFamilyQuotas(membersRaw);
   const { masterSubscriptionQuota, memberQuotasById } = reconcileFamilySubscriptionQuota(subQuotaRows, membersRaw, now);
@@ -954,6 +960,30 @@ export async function buildBoardPayload(
       }
     : null;
 
+  const quotaHistory = [];
+  for (const r of rawQuotaHistoryRows || []) {
+    const ts = Number(r.recorded_at) || 0;
+    if (!ts) continue;
+    quotaHistory.push({
+      t: ts,
+      g5h: r.gemini_5h_pct != null ? Number(r.gemini_5h_pct) : null,
+      gWk: r.gemini_weekly_pct != null ? Number(r.gemini_weekly_pct) : null,
+      c5h: r.third_party_5h_pct != null ? Number(r.third_party_5h_pct) : null,
+      cWk: r.third_party_weekly_pct != null ? Number(r.third_party_weekly_pct) : null,
+    });
+  }
+  if (masterSubscriptionQuota?.configured) {
+    const curT = Number(masterSubscriptionQuota.observedAt) || now;
+    const lastPt = quotaHistory[quotaHistory.length - 1];
+    const curG5 = masterSubscriptionQuota.gemini?.fiveHourPct ?? null;
+    const curGW = masterSubscriptionQuota.gemini?.weeklyPct ?? null;
+    const curC5 = masterSubscriptionQuota.thirdParty?.fiveHourPct ?? null;
+    const curCW = masterSubscriptionQuota.thirdParty?.weeklyPct ?? null;
+    if (!lastPt || Math.abs(curT - lastPt.t) >= 60_000 || lastPt.gWk !== curGW || lastPt.g5h !== curG5 || lastPt.cWk !== curCW) {
+      quotaHistory.push({ t: curT, g5h: curG5, gWk: curGW, c5h: curC5, cWk: curCW });
+    }
+  }
+
   return {
     boardTitle: settings.boardTitle,
     period: win.period,
@@ -1068,6 +1098,7 @@ export async function buildBoardPayload(
     creditsReconciliation,
     publicAudit,
     weeklyQuotaUsd,
+    quotaHistory,
     masterSubscriptionQuota: publicMasterQuota,
   };
 }

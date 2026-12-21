@@ -1080,6 +1080,25 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           masterQuotaUpdated = true;
         }
       }
+      if (masterQuotaUpdated) {
+        const qObsAt = Number(normSubQuota.observedAt) || now;
+        writeStmts.push({
+          sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct)
+                VALUES (?, ?, ?, ?, ?, ?)`,
+          params: [
+            qObsAt,
+            normSubQuota.planTier || null,
+            normSubQuota.gemini?.fiveHourPct ?? null,
+            normSubQuota.gemini?.weeklyPct ?? null,
+            normSubQuota.thirdParty?.fiveHourPct ?? null,
+            normSubQuota.thirdParty?.weeklyPct ?? null,
+          ],
+        });
+        writeStmts.push({
+          sql: 'DELETE FROM quota_history WHERE recorded_at < ?',
+          params: [now - 14 * 24 * 60 * 60 * 1000],
+        });
+      }
     }
 
     // Detect locked member bypassing local client PreInvocation hook (3-min grace after lock activation)
