@@ -2176,9 +2176,32 @@ export const STYLES_BASE = `  :root {
   .qhist-legend {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
     font-size: 11px;
     color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .qhist-legend-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: var(--surface-card);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+  .qhist-legend-btn:hover {
+    border-color: var(--hairline-strong);
+    background: var(--surface-strong);
+  }
+  .qhist-legend-btn:not(.active) {
+    opacity: 0.42;
+    color: var(--muted);
+    text-decoration: line-through;
   }
   .qhist-svg-wrap {
     min-height: 170px;

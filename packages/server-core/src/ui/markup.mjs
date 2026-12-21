@@ -221,13 +221,13 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
     <div class="panel-head">
       <div class="panel-title-wrap">
         <h2 class="panel-h2" id="quotaHistoryTitle">官方共享额度历史曲线</h2>
-        <span class="panel-caption" id="quotaHistoryCaption">悬停节点查看精确时间与剩余 % · 陡降而成员无上报即异常掉额</span>
+        <span class="panel-caption" id="quotaHistoryCaption">悬停节点查看精确时间与剩余 % · 点击图例筛选曲线并自动缩放 Y 轴</span>
       </div>
       <div class="qhist-head-right">
         <div class="qhist-legend mono" id="quotaHistoryLegend">
-          <span class="legend-item"><span class="dot" style="background:#f54e00"></span>Gemini 周池</span>
-          <span class="legend-item"><span class="dot" style="background:#3b82f6"></span>Gemini 5h</span>
-          <span class="legend-item"><span class="dot" style="background:#10b981"></span>Claude 周池</span>
+          <button type="button" class="legend-item qhist-legend-btn active" data-qseries="gWk" aria-pressed="true" title="点击切换 Gemini 周池显示"><span class="dot" style="background:#f54e00"></span>Gemini 周池</button>
+          <button type="button" class="legend-item qhist-legend-btn active" data-qseries="g5h" aria-pressed="true" title="点击切换 Gemini 5h 显示"><span class="dot" style="background:#3b82f6"></span>Gemini 5h</button>
+          <button type="button" class="legend-item qhist-legend-btn active" data-qseries="cWk" aria-pressed="true" title="点击切换 Claude 周池显示"><span class="dot" style="background:#10b981"></span>Claude 周池</button>
         </div>
         <div class="seg-group" id="quotaHistoryRangeTabs">
           <button type="button" data-qrange="24h" class="active">24 小时</button>

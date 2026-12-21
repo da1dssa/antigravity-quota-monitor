@@ -2273,11 +2273,12 @@ function renderModelBreakdown(d) {
     ).join('');
   }
 
-  // Official Shared Quota History Curve (24h / 7d)
+  // Official Shared Quota History Curve (24h / 7d) with dynamic Y-axis auto-scaling
   const qHistPanel = document.getElementById('quotaHistoryPanel');
   const qHistSvg = document.getElementById('quotaHistoryChart');
   const qHistTip = document.getElementById('quotaHistoryTip');
   const qHistTabs = document.getElementById('quotaHistoryRangeTabs');
+  const qHistLegend = document.getElementById('quotaHistoryLegend');
   if (qHistPanel && qHistSvg) {
     const rawPts = Array.isArray(d.quotaHistory) ? d.quotaHistory : [];
     if (!rawPts.length) {
@@ -2285,22 +2286,98 @@ function renderModelBreakdown(d) {
     } else {
       qHistPanel.style.display = '';
       if (!window.__agfQHistRange) window.__agfQHistRange = '24h';
+      if (!window.__agfQHistVisible) window.__agfQHistVisible = { gWk: true, g5h: true, cWk: true };
+      const computeAutoYAxis = (values) => {
+        if (!values.length) return { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100] };
+        let rawMin = values[0];
+        let rawMax = values[0];
+        for (let i = 1; i < values.length; i++) {
+          if (values[i] < rawMin) rawMin = values[i];
+          if (values[i] > rawMax) rawMax = values[i];
+        }
+        const rawSpan = rawMax - rawMin;
+        const minSpan = 4;
+        let lo;
+        let hi;
+        if (rawSpan < minSpan) {
+          if (rawMax >= 99.5) {
+            hi = 100;
+            lo = Math.max(0, 100 - Math.max(minSpan, rawSpan * 1.25));
+          } else if (rawMin <= 0.5) {
+            lo = 0;
+            hi = Math.min(100, Math.max(minSpan, rawSpan * 1.25));
+          } else {
+            const halfPad = Math.max(1, (minSpan - rawSpan) / 2);
+            lo = Math.max(0, rawMin - halfPad);
+            hi = Math.min(100, rawMax + halfPad);
+          }
+        } else {
+          const pad = Math.max(0.8, rawSpan * 0.12);
+          lo = Math.max(0, rawMin - pad);
+          hi = Math.min(100, rawMax + pad);
+        }
+        const steps = [0.5, 1, 2, 5, 10, 20, 25];
+        let chosen = { yMin: 0, yMax: 100, step: 25 };
+        for (const step of steps) {
+          let yMin = Math.max(0, Math.floor(lo / step) * step);
+          let yMax = Math.min(100, Math.ceil(hi / step) * step);
+          if (yMax - yMin < step * 2) {
+            if (yMax >= 100) yMin = Math.max(0, yMax - step * 2);
+            else yMax = Math.min(100, yMin + step * 2);
+          }
+          const intervals = Math.round((yMax - yMin) / step);
+          if (intervals >= 2 && intervals <= 5) {
+            chosen = { yMin, yMax, step };
+            break;
+          }
+        }
+        const ticks = [];
+        const count = Math.max(1, Math.round((chosen.yMax - chosen.yMin) / chosen.step));
+        for (let i = 0; i <= count; i++) {
+          const v = Math.round((chosen.yMin + chosen.step * i) * 10) / 10;
+          if (v <= chosen.yMax + 1e-6) ticks.push(v);
+        }
+        return { yMin: chosen.yMin, yMax: chosen.yMax, ticks };
+      };
+      const syncLegendButtons = () => {
+        if (!qHistLegend) return;
+        const vis = window.__agfQHistVisible || { gWk: true, g5h: true, cWk: true };
+        qHistLegend.querySelectorAll('button[data-qseries]').forEach((btn) => {
+          const key = btn.getAttribute('data-qseries');
+          const on = Boolean(vis[key]);
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      };
       const renderQHist = () => {
         const rangeKey = window.__agfQHistRange || '24h';
+        const vis = window.__agfQHistVisible || { gWk: true, g5h: true, cWk: true };
         const spanMs = rangeKey === '7d' ? 7 * 86400_000 : 24 * 3600_000;
         const endTs = Math.max(Date.now(), rawPts[rawPts.length - 1].t);
         const startTs = endTs - spanMs;
         let pts = rawPts.filter((p) => p.t >= startTs);
         if (!pts.length) pts = rawPts.slice(-1);
-        const W = 960, H = 190, padL = 38, padR = 16, padT = 14, padB = 26;
+        const visibleKeys = ['gWk', 'g5h', 'cWk'].filter((k) => vis[k]);
+        const activeVals = [];
+        for (const p of pts) {
+          for (const k of visibleKeys) {
+            if (p[k] != null && Number.isFinite(Number(p[k]))) activeVals.push(Number(p[k]));
+          }
+        }
+        const yAxis = computeAutoYAxis(activeVals);
+        const ySpan = Math.max(0.5, yAxis.yMax - yAxis.yMin);
+        const W = 960, H = 190, padL = 44, padR = 16, padT = 14, padB = 26;
         const plotW = W - padL - padR, plotH = H - padT - padB;
         const xOf = (t) => padL + Math.max(0, Math.min(1, (t - startTs) / Math.max(1, endTs - startTs))) * plotW;
-        const yOf = (pct) => padT + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
+        const yOf = (pct) => padT + (1 - Math.max(0, Math.min(1, (pct - yAxis.yMin) / ySpan))) * plotH;
         let svg = '';
-        for (const pct of [0, 25, 50, 75, 100]) {
+        for (let ti = 0; ti < yAxis.ticks.length; ti++) {
+          const pct = yAxis.ticks[ti];
           const y = yOf(pct).toFixed(1);
-          svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--hairline)" stroke-dasharray="' + (pct === 0 || pct === 100 ? '' : '3,3') + '" />';
-          svg += '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="mono">' + pct + '%</text>';
+          const isEdge = ti === 0 || ti === yAxis.ticks.length - 1;
+          const pctLbl = (Number.isInteger(pct) ? String(pct) : pct.toFixed(1)) + '%';
+          svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--hairline)" stroke-dasharray="' + (isEdge ? '' : '3,3') + '" />';
+          svg += '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="mono">' + pctLbl + '</text>';
         }
         const ticks = rangeKey === '7d' ? 7 : 6;
         for (let i = 0; i <= ticks; i++) {
@@ -2313,6 +2390,7 @@ function renderModelBreakdown(d) {
           svg += '<text x="' + x + '" y="' + (H - 7) + '" text-anchor="middle" fill="var(--muted)" font-size="10" class="mono">' + lbl + '</text>';
         }
         const drawSeries = (key, color, dashed) => {
+          if (!vis[key]) return;
           const valid = pts.filter((p) => p[key] != null);
           if (!valid.length) return;
           if (valid.length >= 2) {
@@ -2344,11 +2422,12 @@ function renderModelBreakdown(d) {
             const dt = new Date(p.t);
             const tsStr = String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0') + ' ' +
               String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
-            qHistTip.innerHTML =
-              '<div style="font-weight:600;margin-bottom:2px">' + tsStr + '</div>' +
-              '<div>Gemini 周池: <strong>' + (p.gWk != null ? p.gWk + '%' : '—') + '</strong></div>' +
-              '<div>Gemini 5h: <strong>' + (p.g5h != null ? p.g5h + '%' : '—') + '</strong></div>' +
-              '<div>Claude 周池: <strong>' + (p.cWk != null ? p.cWk + '%' : '—') + '</strong></div>';
+            const rowsHtml = [
+              vis.gWk ? '<div>Gemini 周池: <strong>' + (p.gWk != null ? p.gWk + '%' : '—') + '</strong></div>' : '',
+              vis.g5h ? '<div>Gemini 5h: <strong>' + (p.g5h != null ? p.g5h + '%' : '—') + '</strong></div>' : '',
+              vis.cWk ? '<div>Claude 周池: <strong>' + (p.cWk != null ? p.cWk + '%' : '—') + '</strong></div>' : '',
+            ].join('');
+            qHistTip.innerHTML = '<div style="font-weight:600;margin-bottom:2px">' + tsStr + '</div>' + rowsHtml;
             qHistTip.style.display = 'block';
             const leftPct = Math.max(8, Math.min(82, ((xOf(p.t) / W) * 100)));
             qHistTip.style.left = leftPct + '%';
@@ -2359,6 +2438,27 @@ function renderModelBreakdown(d) {
           });
         });
       };
+      if (qHistLegend && !qHistLegend.dataset.bound) {
+        qHistLegend.dataset.bound = '1';
+        qHistLegend.querySelectorAll('button[data-qseries]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const key = btn.getAttribute('data-qseries');
+            if (!key) return;
+            const vis = window.__agfQHistVisible || { gWk: true, g5h: true, cWk: true };
+            const onCount = ['gWk', 'g5h', 'cWk'].filter((k) => vis[k]).length;
+            if (vis[key] && onCount <= 1) {
+              vis.gWk = true;
+              vis.g5h = true;
+              vis.cWk = true;
+            } else {
+              vis[key] = !vis[key];
+            }
+            window.__agfQHistVisible = vis;
+            syncLegendButtons();
+            renderQHist();
+          });
+        });
+      }
       if (qHistTabs && !qHistTabs.dataset.bound) {
         qHistTabs.dataset.bound = '1';
         qHistTabs.querySelectorAll('button[data-qrange]').forEach((btn) => {
@@ -2369,6 +2469,7 @@ function renderModelBreakdown(d) {
           });
         });
       }
+      syncLegendButtons();
       renderQHist();
     }
   }
