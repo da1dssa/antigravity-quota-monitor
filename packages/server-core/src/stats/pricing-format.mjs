@@ -293,14 +293,15 @@ export function maskEmailDisplay(rawEmail) {
   if (local.includes('***')) return s;
   if (local.length <= 1) return `***@${domain}`;
   if (local.length === 2) return `${local[0]}***@${domain}`;
-  return `${local.slice(0, 2)}***@${domain}`;
+  if (local.length === 3) return `${local[0]}***${local.slice(-1)}@${domain}`;
+  return `${local.slice(0, 2)}***${local.slice(-2)}@${domain}`;
 }
 
 export function formatBoardEmail(emailAddress, emailHint, maskEmail = true) {
   const full = String(emailAddress || '').trim();
   const hint = String(emailHint || '').trim();
   if (maskEmail) {
-    return hint || maskEmailDisplay(full) || '';
+    return (full ? maskEmailDisplay(full) : '') || hint || '';
   }
   return full || hint || '';
 }

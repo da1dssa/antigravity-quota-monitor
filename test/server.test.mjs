@@ -866,8 +866,8 @@ test('Google Family email SHA-256 binding: skips non-family sync buckets, masks 
   const boardMismatch = await (await req('/api/board?period=today')).json();
   const aliceMismatch = boardMismatch.members[0];
   assert.equal(aliceMismatch.accountBound, true);
-  assert.equal(aliceMismatch.email, 'al***@gmail.com');
-  assert.equal(aliceMismatch.emailHint, 'al***@gmail.com');
+  assert.equal(aliceMismatch.email, 'al***er@gmail.com');
+  assert.equal(aliceMismatch.emailHint, 'al***er@gmail.com');
   assert.equal(aliceMismatch.accountStatus, 'mismatch');
   assert.equal(aliceMismatch.usedUsd, 0);
   assert.equal(boardMismatch.rules.maskPublicEmail, true);
@@ -1577,7 +1577,7 @@ test('collaborative family quota reconciliation: verified members sync shared po
   assert.equal(lkjSync.masterQuotaUpdated, true);
   assert.equal(lkjSync.masterSubscriptionQuota.configured, true);
   assert.equal(lkjSync.masterSubscriptionQuota.syncMode, 'collaborative');
-  assert.equal(lkjSync.masterSubscriptionQuota.accountLabel, 'xy***@gmail.com');
+  assert.equal(lkjSync.masterSubscriptionQuota.accountLabel, 'xy***18@gmail.com');
   assert.equal(JSON.stringify(lkjSync).includes('xyy4718@gmail.com'), false);
   assert.equal(lkjSync.masterSubscriptionQuota.planTier, 'Google AI Pro');
   assert.equal(lkjSync.masterSubscriptionQuota.gemini.fiveHourPct, 74);
@@ -1608,7 +1608,7 @@ test('collaborative family quota reconciliation: verified members sync shared po
   assert.equal(board1.masterSubscriptionQuota.gemini.fiveHourPct, 74);
   assert.equal(board1.masterSubscriptionQuota.gemini.weeklyPct, 81);
   assert.equal(board1.masterSubscriptionQuota.contributorCount, 2);
-  assert.equal(board1.masterSubscriptionQuota.accountLabel, 'xy***@gmail.com');
+  assert.equal(board1.masterSubscriptionQuota.accountLabel, 'xy***18@gmail.com');
   const lkjRow = board1.members.find((m) => m.name === 'lkj');
   const bobRow = board1.members.find((m) => m.name === 'bob');
   assert.equal(lkjRow.subscriptionQuota.gemini.fiveHourPct, 74);
