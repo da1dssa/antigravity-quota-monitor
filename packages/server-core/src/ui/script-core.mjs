@@ -449,6 +449,14 @@ function splitPoolShareText(m) {
   return 'G ' + g + (g === '∞' ? '' : '%') + ' · C ' + c + (c === '∞' ? '' : '%');
 }
 
+function fmtQuotaRemPct(v) {
+  if (v === null || v === undefined || v === '') return '—';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  const r = Math.round(n * 100) / 100;
+  return r.toFixed(2).replace(/\\.?0+$/, '') + '%';
+}
+
 function fmtResetCountdown(ms) {
   if (!ms || !Number.isFinite(Number(ms)) || Number(ms) <= 0) return '';
   const mins = Math.ceil(Number(ms) / 60000);

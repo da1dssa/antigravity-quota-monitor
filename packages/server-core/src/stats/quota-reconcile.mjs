@@ -6,7 +6,16 @@ import { QUOTA_STALE_MS, QUOTA_WINDOWS, normalizeQuotaSource } from '../../../co
 import { runBatchRead } from '../http-utils.mjs';
 import { assessQuotaWindows, previousWeeklyRate } from '../usage-coverage.mjs';
 import { normalizeUnlimitedQuotaPools } from './caps-lock.mjs';
-import { computeBucketCostParts, DAY_MS, HOUR_MS, roundPct, roundQuotaDisplayPct, roundUsd } from './pricing-format.mjs';
+import {
+  computeBucketCostParts,
+  DAY_MS,
+  formatQuotaSourceLabel,
+  HOUR_MS,
+  roundPct,
+  roundQuotaDisplayPct,
+  roundQuotaRemainingPct,
+  roundUsd,
+} from './pricing-format.mjs';
 
 const QUOTA_EPOCH_SENTINEL_MS = 86_400_000;
 
@@ -29,7 +38,7 @@ function parseQuotaPct(bucket, directPct) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0 || n > 100 || (pct == null && fraction != null && n > 1)) return null;
   // Only the legacy "remaining" field accepts either a fraction or a percentage.
-  return Math.round((pct != null || n > 1 ? n : n * 100) * 10) / 10;
+  return Math.round((pct != null || n > 1 ? n : n * 100) * 100) / 100;
 }
 
 function parseQuotaResetAt(bucket, directReset) {
@@ -109,11 +118,11 @@ function evalQuotaFamily(pct5hRaw, reset5hRaw, pctWkRaw, resetWkRaw, now) {
   const h5ResetAt = reset5hRaw && Number(reset5hRaw) > QUOTA_EPOCH_SENTINEL_MS ? Number(reset5hRaw) : null;
 
   const wkResetDue = Boolean(wkResetAt && wkResetAt <= now);
-  const weeklyPct = wkNum !== null && Number.isFinite(wkNum) ? (wkResetDue ? 100 : roundPct(wkNum)) : null;
+  const weeklyPct = wkNum !== null && Number.isFinite(wkNum) ? (wkResetDue ? 100 : roundQuotaRemainingPct(wkNum)) : null;
   const weeklyBlocking = weeklyPct !== null && weeklyPct <= 0.5 && !wkResetDue;
 
   const h5ResetDue = Boolean(h5ResetAt && h5ResetAt <= now && !weeklyBlocking);
-  const fiveHourPct = h5Num !== null && Number.isFinite(h5Num) ? (h5ResetDue ? 100 : roundPct(h5Num)) : null;
+  const fiveHourPct = h5Num !== null && Number.isFinite(h5Num) ? (h5ResetDue ? 100 : roundQuotaRemainingPct(h5Num)) : null;
 
   let status = 'unknown';
   if (weeklyBlocking || (weeklyPct !== null && weeklyPct <= 0.5) || (fiveHourPct !== null && fiveHourPct <= 0.5)) {
@@ -429,18 +438,20 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs, poolKey = '' }) {
         if (b.latestObservedAt !== a.latestObservedAt) return b.latestObservedAt - a.latestObservedAt;
         return b.latestReset - a.latestReset;
       });
-    const peerClusters = eligibleClusters
-      .filter((cl) => !cl.hasMaster)
-      .sort((a, b) => {
+    const sortPeerClusters = (list) =>
+      [...list].sort((a, b) => {
         if (b.latestObservedAt !== a.latestObservedAt) return b.latestObservedAt - a.latestObservedAt;
         if (b.distinctMembers !== a.distinctMembers) return b.distinctMembers - a.distinctMembers;
         return b.latestReset - a.latestReset;
       });
+    const peerClusters = sortPeerClusters(eligibleClusters.filter((cl) => !cl.hasMaster));
+    const allPeerClusters = sortPeerClusters(annotatedClusters.filter((cl) => !cl.hasMaster));
     let winningCluster;
     if (masterClusters.length === 0) {
       winningCluster = peerClusters[0];
     } else {
       const bestMaster = masterClusters[0];
+      const isMasterStale = !bestMaster.latestMasterObservedAt || now - bestMaster.latestMasterObservedAt > QUOTA_STALE_MS;
       // 2+ distinct corroborating peers observed >15m strictly AFTER master's latest observation
       // may supersede master (consistent with rawFullResets so a real early reset never snaps back).
       const supersedingPeerCluster = peerClusters.find((pCl) => {
@@ -451,7 +462,21 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs, poolKey = '' }) {
         );
         return newerPeerKeys.size >= 2;
       });
-      winningCluster = supersedingPeerCluster || bestMaster;
+      // When the master snapshot is stale (>2h offline), allow ANY single verified member's fresh
+      // observation after master to refresh the active reset window so the board never stalls waiting
+      // for the master to come back online.
+      const staleMasterFallbackPeer = !supersedingPeerCluster && isMasterStale
+        ? allPeerClusters.find((pCl) =>
+            pCl.items.some(
+              (x) =>
+                !x.isMaster &&
+                x.verified &&
+                x.observedAt > bestMaster.latestMasterObservedAt &&
+                now - x.observedAt <= QUOTA_STALE_MS,
+            ),
+          )
+        : null;
+      winningCluster = supersedingPeerCluster || staleMasterFallbackPeer || bestMaster;
     }
     const rawFullResets = annotated.filter((c) => !c.rawReset && c.effPct >= 99.5);
     const sameWindowRaw = currentOrHistory(winningCluster.items);
@@ -537,6 +562,20 @@ function reconcileQuotaBucket(candidates, { now, maxAgeMs, poolKey = '' }) {
       if (distinctPeerFull.size >= 2 && !freshMasterBlocksEarlyReset) {
         peerFullResets.sort((a, b) => b.observedAt - a.observedAt);
         return { pct: peerFullResets[0].effPct, resetAt: null, winner: peerFullResets[0], outliers };
+      }
+
+      const winningMasterStale =
+        !winningCluster.hasMaster ||
+        !winningCluster.latestMasterObservedAt ||
+        now - winningCluster.latestMasterObservedAt > QUOTA_STALE_MS;
+      if (winningMasterStale) {
+        const verifiedFreshPeerFull = peerFullResets.filter(
+          (c) => c.verified && now - c.observedAt <= QUOTA_STALE_MS,
+        );
+        if (verifiedFreshPeerFull.length > 0) {
+          verifiedFreshPeerFull.sort((a, b) => b.observedAt - a.observedAt);
+          return { pct: verifiedFreshPeerFull[0].effPct, resetAt: null, winner: verifiedFreshPeerFull[0], outliers };
+        }
       }
 
       if (!winningCluster.authoritative && winningCluster.distinctMembers === 1) {
@@ -700,6 +739,12 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
       isMaster: true,
       memberId: masterRow.member_id || mgrRow?.id || null,
       memberName: mgrRow?.name || 'Master',
+      sourceLabel: formatQuotaSourceLabel({
+        name: mgrRow?.name || 'Master',
+        email: mgrRow?.email_address || '',
+        emailHint: mgrRow?.email_hint || masterRow.account_label || '',
+        source: masterRow.source || 'sync',
+      }),
       role: 'manager',
       observedAt: Number(masterRow.observed_at || masterRow.updated_at) || 0,
       updatedAt: Number(masterRow.updated_at || masterRow.observed_at) || 0,
@@ -712,6 +757,12 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
       isMaster: e.isMaster,
       memberId: e.member.id,
       memberName: e.member.name,
+      sourceLabel: formatQuotaSourceLabel({
+        name: e.member.name,
+        email: e.member.email_address || '',
+        emailHint: e.member.email_hint || e.row?.account_label || '',
+        source: e.row.source || 'sync',
+      }),
       role: e.member.role === 'manager' ? 'manager' : 'member',
       observedAt: e.observedAt,
       updatedAt: e.updatedAt,
@@ -776,6 +827,7 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
       freshContributorsMap.set(key, {
         id: s.memberId || null,
         name: s.memberName,
+        sourceLabel: s.sourceLabel || formatQuotaSourceLabel({ name: s.memberName, source: s.source }),
         role: s.role,
         isMaster: s.isMaster,
         observedAt: s.observedAt,
@@ -816,8 +868,9 @@ export function reconcileFamilySubscriptionQuota(allRows = [], membersRaw = [], 
       windowVerified: windowInfo(w => w.verified),
       windowStale: windowInfo(w => now - w.observedAt > QUOTA_STALE_MS),
       contributorCount: contributors.length,
-      contributors: contributors.map((c) => ({ name: c.name, role: c.role, observedAt: c.observedAt })),
+      contributors: contributors.map((c) => ({ name: c.name, sourceLabel: c.sourceLabel, role: c.role, observedAt: c.observedAt })),
       latestContributorName: contributors[0]?.name || '',
+      latestContributorLabel: contributors[0]?.sourceLabel || '',
     },
     memberQuotasById,
     outliers,

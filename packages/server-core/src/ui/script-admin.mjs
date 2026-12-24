@@ -2248,13 +2248,58 @@ function renderMasterQuotaPanel(data) {
   const clearMqBtn = document.getElementById('clearMasterQuotaBtn');
   if (clearMqBtn) clearMqBtn.style.display = mq && mq.configured ? 'inline-flex' : 'none';
   if (mqView) {
+    const memQuotas = Array.isArray(data.memberSubscriptionQuotas) ? data.memberSubscriptionQuotas : [];
+    const fmtCell = (pct, resetMs) => {
+      if (pct === null || pct === undefined) return '<span style="color:var(--muted)">—</span>';
+      const cls = mqHealthCls(pct);
+      const cd = fmtResetCountdown(resetMs);
+      return '<strong class="mono ' + cls + '">' + esc(fmtQuotaRemPct(pct)) + '</strong>' + (cd ? '<span class="mq-mem-cd mono">' + esc(cd) + '</span>' : '');
+    };
+    const memSectionHtml =
+      '<div class="mq-member-sec">' +
+        '<div class="mq-member-sec-head">' +
+          '<span>' + esc(lang === 'zh' ? '各成员上报的 5h / 周额度明细（仅管理员可见）' : 'Per-member 5h & weekly uploads (admin only)') + '</span>' +
+          '<span class="mono" style="font-size:11px;color:var(--muted)">' + esc(memQuotas.length + (lang === 'zh' ? ' 人已上报' : ' reported')) + '</span>' +
+        '</div>' +
+        (memQuotas.length
+          ? '<div class="mq-member-list">' +
+              memQuotas.map((item) => {
+                const mg = item.gemini || {};
+                const mtp = item.thirdParty || {};
+                const roleBadge = item.role === 'manager'
+                  ? '<span class="ntag ntag-good">' + esc(t('roleManagerShort')) + '</span>'
+                  : '';
+                const refreshBadge = item.eligibleForWeeklyRefresh
+                  ? '<span class="ntag ntag-good">' + esc(lang === 'zh' ? '可刷新周池' : 'Refreshes weekly') + '</span>'
+                  : '<span class="ntag ntag-gray">' + esc(lang === 'zh' ? '未绑邮箱' : 'Unbound') + '</span>';
+                return '<div class="mq-member-item">' +
+                  '<div class="mq-member-head">' +
+                    '<div class="mq-member-id"><strong>' + esc(item.name || item.memberId) + '</strong>' + roleBadge + refreshBadge +
+                      (item.accountLabel ? '<span class="mono" style="font-size:11px;color:var(--muted)">' + esc(item.accountLabel) + '</span>' : '') +
+                    '</div>' +
+                    '<span class="mono" style="font-size:11px;color:' + (item.stale ? 'var(--warn)' : 'var(--muted)') + '">' +
+                      esc((item.source || 'sync') + ' · ' + fmtAgo(item.observedAt || item.updatedAt)) +
+                    '</span>' +
+                  '</div>' +
+                  '<div class="mq-member-grid">' +
+                    '<div class="mq-member-cell"><span>Gemini 5h</span>' + fmtCell(mg.fiveHourPct, mg.fiveHourResetInMs) + '</div>' +
+                    '<div class="mq-member-cell"><span>Claude 5h</span>' + fmtCell(mtp.fiveHourPct, mtp.fiveHourResetInMs) + '</div>' +
+                    '<div class="mq-member-cell"><span>' + esc(lang === 'zh' ? 'Gemini 周' : 'Gemini Wk') + '</span>' + fmtCell(mg.weeklyPct, mg.weeklyResetInMs) + '</div>' +
+                    '<div class="mq-member-cell"><span>' + esc(lang === 'zh' ? 'Claude 周' : 'Claude Wk') + '</span>' + fmtCell(mtp.weeklyPct, mtp.weeklyResetInMs) + '</div>' +
+                  '</div>' +
+                '</div>';
+              }).join('') +
+            '</div>'
+          : '<div class="mq-member-empty">' + esc(lang === 'zh' ? '暂无成员上报独立额度快照；成员绑定邮箱并同步后，其 5h 与周额度明细将显示在此处。' : 'No per-member quota uploads yet. Once bound members sync, their 5h and weekly readings appear here.') + '</div>') +
+      '</div>';
     if (!mq || !mq.configured) {
       mqView.innerHTML =
         '<div style="padding:12px;border-radius:var(--r-md);background:var(--canvas-soft);border:1px dashed var(--hairline-strong);font-size:12px;color:var(--muted);margin-bottom:12px">' +
           (lang === 'zh'
             ? '尚未收到订阅额度快照。主号或任一已核验成员同步一次后会自动显示，或运行下方命令立即刷新。'
             : 'No subscription quota synced yet. It appears automatically after any verified member syncs, or run the command below to refresh now.') +
-        '</div>';
+        '</div>' +
+        (memQuotas.length ? memSectionHtml : '');
     } else {
       const g = mq.gemini || {};
       const tp = mq.thirdParty || {};
@@ -2269,7 +2314,7 @@ function renderMasterQuotaPanel(data) {
         const tip = resetAt ? new Date(resetAt).toLocaleString() : '';
         return '<div class="mq-gauge-card" title="' + esc(tip) + '">' +
           '<div class="mq-gauge-head"><span>' + esc(title) + '</span><span class="mono">' + esc(resetTxt) + '</span></div>' +
-          '<div class="mq-gauge-val mono ' + cls + '">' + (hasVal ? esc(pct + '%') : '—') + '</div>' +
+          '<div class="mq-gauge-val mono ' + cls + '">' + (hasVal ? esc(fmtQuotaRemPct(pct)) : '—') + '</div>' +
           '<div class="mq-track" style="height:5px"><div class="mq-fill ' + cls + '" style="width:' + (hasVal ? Math.max(0, Math.min(100, Number(pct))) : 0) + '%"></div></div>' +
           (hasVal ? '<div class="mq-window-info' + (info.warn ? ' warn' : '') + '" title="' + esc(info.time) + '">' + esc(info.text) + '</div>' : '') +
         '</div>';
@@ -2297,7 +2342,8 @@ function renderMasterQuotaPanel(data) {
           gaugeCard('gemini-weekly', lang === 'zh' ? 'Gemini · 每周' : 'Gemini · Weekly', g.weeklyPct, g.weeklyResetAt, g.weeklyResetInMs) +
           gaugeCard('3p-5h', 'Claude · 5h', tp.fiveHourPct, tp.fiveHourResetAt, tp.fiveHourResetInMs) +
           gaugeCard('3p-weekly', lang === 'zh' ? 'Claude · 每周' : 'Claude · Weekly', tp.weeklyPct, tp.weeklyResetAt, tp.weeklyResetInMs) +
-        '</div>';
+        '</div>' +
+        memSectionHtml;
     }
   }
 }

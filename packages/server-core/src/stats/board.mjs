@@ -19,8 +19,10 @@ import {
   formatShortDeviceTag,
   HOUR_MS,
   maskEmailDisplay,
+  maskQuotaSourceLabel,
   roundPct,
   roundQuotaDisplayPct,
+  roundQuotaRemainingPct,
   roundUsd,
 } from './pricing-format.mjs';
 import {
@@ -109,6 +111,45 @@ function sourceBreakdown(totals, pctSuffix = 'Pct') {
     result[source + pctSuffix] = total ? roundPct(100 * usd / total) : 0;
   }
   return result;
+}
+
+function resolveActiveWeeklyPoolStarts(masterSubscriptionQuota, now) {
+  if (!masterSubscriptionQuota?.configured) return null;
+  const resolvePoolCycleStart = (fam) => {
+    if (!fam) return null;
+    const resetAt = Number(fam.weeklyResetAt) || 0;
+    const pct = fam.weeklyPct != null ? Number(fam.weeklyPct) : null;
+    if (resetAt > now) {
+      return Math.round((resetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
+    }
+    if (pct != null && pct >= 100) {
+      return now + HOUR_MS;
+    }
+    return null;
+  };
+  const gStartHour = resolvePoolCycleStart(masterSubscriptionQuota.gemini);
+  const tpStartHour = resolvePoolCycleStart(masterSubscriptionQuota.thirdParty);
+  const activeStarts = [gStartHour, tpStartHour].filter((v) => v != null);
+  if (activeStarts.length === 0) return null;
+  return {
+    geminiStartHour: gStartHour,
+    thirdPartyStartHour: tpStartHour,
+    fallbackStartHour: Math.min(...activeStarts),
+  };
+}
+
+function isBucketInWindow(bucket, win, subCycleWindow = null) {
+  if (subCycleWindow) {
+    const poolKey = classifyQuotaPoolForModel(normalizeModelName(bucket.model));
+    const poolStart =
+      poolKey === 'gemini' && subCycleWindow.geminiStartHour != null
+        ? subCycleWindow.geminiStartHour
+        : poolKey === 'thirdParty' && subCycleWindow.thirdPartyStartHour != null
+          ? subCycleWindow.thirdPartyStartHour
+          : subCycleWindow.fallbackStartHour;
+    return bucket.bucket_hour_ms >= poolStart && bucket.bucket_hour_ms <= win.endMs;
+  }
+  return bucket.bucket_hour_ms >= win.startMs && bucket.bucket_hour_ms <= win.endMs;
 }
 
 export async function buildBoardPayload(
@@ -230,7 +271,7 @@ export async function buildBoardPayload(
       optional: true,
     },
     {
-      sql: 'SELECT recorded_at, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct FROM quota_history WHERE recorded_at >= ? ORDER BY recorded_at ASC LIMIT 1200',
+      sql: 'SELECT recorded_at, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct, source_label FROM quota_history WHERE recorded_at >= ? ORDER BY recorded_at ASC LIMIT 1200',
       params: [now - 7 * DAY_MS],
       optional: true,
     },
@@ -258,36 +299,11 @@ export async function buildBoardPayload(
 
   // Align weekly quota windows with Antigravity Max per-pool reset rules (`weeklyResetAt - 7d`),
   // so usage before a pool's weekly reset (or tier upgrade reset) is never mixed into the active weekly quota cycle.
-  let activeWeeklyPoolStarts = null;
+  const activeWeeklyPoolStarts = resolveActiveWeeklyPoolStarts(masterSubscriptionQuota, now);
   let subCycleWindow = null;
-  if (masterSubscriptionQuota?.configured) {
-    const resolvePoolCycleStart = (fam) => {
-      if (!fam) return null;
-      const resetAt = Number(fam.weeklyResetAt) || 0;
-      const pct = fam.weeklyPct != null ? Number(fam.weeklyPct) : null;
-      if (resetAt > now) {
-        return Math.round((resetAt - 7 * DAY_MS) / HOUR_MS) * HOUR_MS;
-      }
-      if (pct != null && pct >= 100) {
-        return now + HOUR_MS;
-      }
-      return null;
-    };
-    const gStartHour = resolvePoolCycleStart(masterSubscriptionQuota.gemini);
-    const tpStartHour = resolvePoolCycleStart(masterSubscriptionQuota.thirdParty);
-    const activeStarts = [gStartHour, tpStartHour].filter((v) => v != null);
-    if (activeStarts.length > 0) {
-      const earliestStart = Math.min(...activeStarts);
-      activeWeeklyPoolStarts = {
-        geminiStartHour: gStartHour,
-        thirdPartyStartHour: tpStartHour,
-        fallbackStartHour: earliestStart,
-      };
-      if (win.period === 'cycle') {
-        subCycleWindow = activeWeeklyPoolStarts;
-        win.startMs = Math.min(earliestStart, now);
-      }
-    }
+  if (activeWeeklyPoolStarts && win.period === 'cycle') {
+    subCycleWindow = activeWeeklyPoolStarts;
+    win.startMs = Math.min(activeWeeklyPoolStarts.fallbackStartHour, now);
   }
 
   const knownDevicesByMember = new Map();
@@ -444,17 +460,7 @@ export async function buildBoardPayload(
     const inTrend = b.bucket_hour_ms >= trendStartMs && b.bucket_hour_ms <= trendEndMs;
     const inCycle = b.bucket_hour_ms >= cycleInfo.cycleStartMs;
     const inPrev = b.bucket_hour_ms >= prevStartMs && b.bucket_hour_ms <= prevEndMs;
-    let inWin = b.bucket_hour_ms >= win.startMs && b.bucket_hour_ms <= win.endMs;
-    if (subCycleWindow) {
-      const poolKey = classifyQuotaPoolForModel(normalizeModelName(b.model));
-      const poolStart =
-        poolKey === 'gemini' && subCycleWindow.geminiStartHour != null
-          ? subCycleWindow.geminiStartHour
-          : poolKey === 'thirdParty' && subCycleWindow.thirdPartyStartHour != null
-            ? subCycleWindow.thirdPartyStartHour
-            : subCycleWindow.fallbackStartHour;
-      inWin = b.bucket_hour_ms >= poolStart && b.bucket_hour_ms <= win.endMs;
-    }
+    const inWin = isBucketInWindow(b, win, subCycleWindow);
     if (!inHourly && !inTrend && !inCycle && !inPrev && !inWin) continue;
 
     const inp = Number(b.input_tokens) || 0;
@@ -924,8 +930,8 @@ export async function buildBoardPayload(
 
   const buildWeeklyPoolUsdEstimate = (usedUsd, fam, startHourMs) => {
     const cleanUsed = roundUsd(usedUsd);
-    const remPct = fam && fam.weeklyPct != null ? Number(fam.weeklyPct) : null;
-    const consumedPct = remPct != null ? roundPct(Math.max(0, 100 - remPct)) : null;
+    const remPct = fam && fam.weeklyPct != null ? roundQuotaRemainingPct(fam.weeklyPct) : null;
+    const consumedPct = remPct != null ? roundQuotaRemainingPct(Math.max(0, 100 - remPct)) : null;
     let estimatedFullUsd = null;
     let estimatedRemainingUsd = null;
     if (cleanUsed > 0 && consumedPct != null && consumedPct >= 0.1) {
@@ -964,12 +970,13 @@ export async function buildBoardPayload(
   for (const r of rawQuotaHistoryRows || []) {
     const ts = Number(r.recorded_at) || 0;
     if (!ts) continue;
-    const g5h = r.gemini_5h_pct != null ? Number(r.gemini_5h_pct) : null;
-    const gWk = r.gemini_weekly_pct != null ? Number(r.gemini_weekly_pct) : null;
-    const c5h = r.third_party_5h_pct != null ? Number(r.third_party_5h_pct) : null;
-    const cWk = r.third_party_weekly_pct != null ? Number(r.third_party_weekly_pct) : null;
+    const g5h = r.gemini_5h_pct != null ? roundQuotaRemainingPct(r.gemini_5h_pct) : null;
+    const gWk = r.gemini_weekly_pct != null ? roundQuotaRemainingPct(r.gemini_weekly_pct) : null;
+    const c5h = r.third_party_5h_pct != null ? roundQuotaRemainingPct(r.third_party_5h_pct) : null;
+    const cWk = r.third_party_weekly_pct != null ? roundQuotaRemainingPct(r.third_party_weekly_pct) : null;
     if (g5h === null && gWk === null && c5h === null && cWk === null) continue;
-    const pt = { t: ts, g5h, gWk, c5h, cWk };
+    const src = maskQuotaSourceLabel(r.source_label || '');
+    const pt = { t: ts, g5h, gWk, c5h, cWk, ...(src ? { src } : {}) };
     if (quotaHistory.length > 0 && quotaHistory[quotaHistory.length - 1].t === ts) {
       quotaHistory[quotaHistory.length - 1] = pt;
     } else {
@@ -983,8 +990,15 @@ export async function buildBoardPayload(
     const curGW = masterSubscriptionQuota.gemini?.weeklyPct ?? null;
     const curC5 = masterSubscriptionQuota.thirdParty?.fiveHourPct ?? null;
     const curCW = masterSubscriptionQuota.thirdParty?.weeklyPct ?? null;
+    const curSrc = maskQuotaSourceLabel(
+      masterSubscriptionQuota.source === 'manual'
+        ? 'manual'
+        : masterSubscriptionQuota.latestContributorLabel || masterSubscriptionQuota.accountLabel || '',
+    );
     if (!lastPt || Math.abs(curT - lastPt.t) >= 60_000 || lastPt.gWk !== curGW || lastPt.g5h !== curG5 || lastPt.cWk !== curCW) {
-      quotaHistory.push({ t: curT, g5h: curG5, gWk: curGW, c5h: curC5, cWk: curCW });
+      quotaHistory.push({ t: curT, g5h: curG5, gWk: curGW, c5h: curC5, cWk: curCW, ...(curSrc ? { src: curSrc } : {}) });
+    } else if (curSrc && !lastPt.src) {
+      lastPt.src = curSrc;
     }
   }
 
@@ -1254,6 +1268,12 @@ export async function buildMemberDetailPayload(
   const quotasMap = resolveFamilyQuotas(activeMembers);
   const qAlloc = quotasMap.get(member.id) || { quotaPct: 100 / Math.max(1, activeMembers.length), isAutoQuota: true };
   const { masterSubscriptionQuota } = reconcileFamilySubscriptionQuota(detailQuotaRows, activeMembers, now);
+  const activeWeeklyPoolStarts = resolveActiveWeeklyPoolStarts(masterSubscriptionQuota, now);
+  let subCycleWindow = null;
+  if (activeWeeklyPoolStarts && win.period === 'cycle') {
+    subCycleWindow = activeWeeklyPoolStarts;
+    win.startMs = Math.min(activeWeeklyPoolStarts.fallbackStartHour, now);
+  }
   const poolTotalCredits = masterSubscriptionQuota.configured ? 0 : Math.max(0, Number(settings.poolTotalCredits) || 0);
   const creditsPerUsd = Math.max(1, Number(settings.creditsPerUsd) || 100);
 
@@ -1272,7 +1292,7 @@ export async function buildMemberDetailPayload(
     if (gr.bucket_hour_ms >= todayWin.startMs) groupTodayUsd += u;
     if (gr.bucket_hour_ms >= weeklyWin.startMs) groupWeeklyUsd += u;
     if (gr.bucket_hour_ms >= cycleWin.startMs) groupCycleUsd += u;
-    if (gr.bucket_hour_ms >= win.startMs && gr.bucket_hour_ms <= win.endMs) groupPeriodUsd += u;
+    if (isBucketInWindow(gr, win, subCycleWindow)) groupPeriodUsd += u;
   }
   groupTodayUsd = roundUsd(groupTodayUsd);
   groupWeeklyUsd = roundUsd(groupWeeklyUsd);
@@ -1356,7 +1376,7 @@ export async function buildMemberDetailPayload(
       }
     }
 
-    if (b.bucket_hour_ms < win.startMs || b.bucket_hour_ms > win.endMs) continue;
+    if (!isBucketInWindow(b, win, subCycleWindow)) continue;
     const sourceKey = normalizeUsageSource(b.source) + 'Usd';
     sources[sourceKey] = roundUsd(sources[sourceKey] + usd);
     const devId = String(b.device_id || 'unknown');

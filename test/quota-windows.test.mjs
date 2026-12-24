@@ -284,3 +284,93 @@ test('outdated and unconfirmed measurements do not trigger quota alerts or accus
   assert.match(formatPendingWindow({ ...window, reason: 'stale-quota' }), /过期/);
   assert.match(formatPendingWindow({ ...window, reason: 'unverified-quota' }, 'en'), /unverified/i);
 });
+
+test('single verified member refreshes weekly quota and history when master is offline >2h, while admin overview keeps per-member 5h details', async (t) => {
+  const { master, board, request, setTime } = fixture(t);
+  await request('/api/admin/members', { name: 'Owner', email, role: 'manager' }, { status: 201 });
+  const peer = 'member1@example.invalid';
+  const { token, member } = await request('/api/admin/members', { name: 'Member1', email: peer }, { status: 201 });
+  const oldReset = new Date(start + 72 * hour).toISOString();
+  const newReset = new Date(start + 7 * 24 * hour).toISOString();
+
+  await master({
+    'gemini-5h': { remainingFraction: 0.6, resetTime: new Date(start + 3 * hour).toISOString() },
+    'gemini-weekly': { remainingFraction: 0.2, resetTime: oldReset },
+    '3p-weekly': { remainingFraction: 0.7, resetTime: oldReset },
+  });
+
+  // 4 hours later (master offline > QUOTA_STALE_MS), single verified member reports a new weekly window & 5h readings
+  setTime(start + 4 * hour);
+  await request(
+    '/api/sync',
+    {
+      deviceId: 'peer-dev-1',
+      account: { emailHash: hashEmailSha256(peer) },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: hashEmailSha256(peer),
+        source: 'agy-family-statusline',
+        observedAt: start + 4 * hour,
+        buckets: {
+          'gemini-5h': { remainingFraction: 0.45, resetTime: new Date(start + 8 * hour).toISOString() },
+          '3p-5h': { remainingFraction: 0.9, resetTime: new Date(start + 8 * hour).toISOString() },
+          'gemini-weekly': { remainingFraction: 0.9312, resetTime: newReset },
+        },
+      },
+    },
+    { headers: { Authorization: 'Bearer ' + token } },
+  );
+
+  const b = await board();
+  assert.equal(b.masterSubscriptionQuota.gemini.weeklyPct, 93.12);
+  assert.equal(b.masterSubscriptionQuota.thirdParty.weeklyPct, 70);
+  assert.equal(b.weeklyQuotaUsd.gemini.remainingPct, 93.12);
+  // Merged reconciled snapshot is written into quotaHistory with 2-decimal precision and masked contributor source
+  const lastHist = b.quotaHistory[b.quotaHistory.length - 1];
+  assert.equal(lastHist.gWk, 93.12);
+  assert.equal(lastHist.cWk, 70);
+  assert.ok(lastHist.src && lastHist.src.includes('Member1') && lastHist.src.includes('***'), 'history point must include masked source label');
+  assert.equal(lastHist.src.includes(peer), false, 'history point must never expose full plaintext email');
+
+  // Early reset (resetless 100%) from a single verified member also refreshes when master is stale
+  setTime(start + 5 * hour);
+  await request(
+    '/api/sync',
+    {
+      deviceId: 'peer-dev-1',
+      account: { emailHash: hashEmailSha256(peer) },
+      buckets: [],
+      subscriptionQuota: {
+        emailHash: hashEmailSha256(peer),
+        source: 'agy-family-statusline',
+        observedAt: start + 5 * hour,
+        buckets: {
+          '3p-weekly': { remainingFraction: 1 },
+        },
+      },
+    },
+    { headers: { Authorization: 'Bearer ' + token } },
+  );
+  const b2 = await board();
+  assert.equal(b2.masterSubscriptionQuota.thirdParty.weeklyPct, 100);
+
+  // Admin overview exposes per-member 5h & weekly uploads for manager inspection
+  const overview = await request('/api/admin/overview');
+  assert.ok(Array.isArray(overview.memberSubscriptionQuotas));
+  const peerRow = overview.memberSubscriptionQuotas.find((r) => r.memberId === member.id);
+  assert.ok(peerRow, 'admin overview should include memberSubscriptionQuotas entry for Member1');
+  assert.equal(peerRow.eligibleForWeeklyRefresh, true);
+  assert.equal(peerRow.gemini.fiveHourPct, 45);
+  assert.equal(peerRow.thirdParty.fiveHourPct, 90);
+  assert.equal(peerRow.gemini.weeklyPct, 93.12);
+
+  // Dashboard HTML removes public 5h curve legend, keeps 2-decimal formatter + source tooltip + admin member 5h view + valid JS syntax
+  const { renderDashboardHtml } = await import('../packages/server-core/src/ui.mjs');
+  const html = renderDashboardHtml();
+  assert.equal(html.includes('data-qseries="g5h"'), false);
+  assert.equal(html.includes('memberSubscriptionQuotas'), true);
+  assert.equal(html.includes('fmtQuotaRemPct'), true);
+  assert.equal(html.includes('qhist-tip-src'), true);
+  const { Script } = await import('node:vm');
+  new Script(html.split('<script>')[1].split('</script>')[0]);
+});

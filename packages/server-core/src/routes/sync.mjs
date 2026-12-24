@@ -53,6 +53,7 @@ import {
   computeMemberCapsFromBuckets,
   computeMemberCapsSnapshot,
   evaluateMemberLockState,
+  formatQuotaSourceLabel,
   getPeriodWindow,
   loadAllSubscriptionQuotas,
   loadMasterSubscriptionQuota,
@@ -1080,30 +1081,6 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
           masterQuotaUpdated = true;
         }
       }
-      if (masterQuotaUpdated) {
-        const qObsAt = Number(normSubQuota.observedAt) || now;
-        const g5h = normSubQuota.gemini5hPct ?? null;
-        const gWk = normSubQuota.geminiWeeklyPct ?? null;
-        const c5h = normSubQuota.thirdParty5hPct ?? null;
-        const cWk = normSubQuota.thirdPartyWeeklyPct ?? null;
-        if (g5h !== null || gWk !== null || c5h !== null || cWk !== null) {
-          writeStmts.push({
-            sql: 'DELETE FROM quota_history WHERE recorded_at = ?',
-            params: [qObsAt],
-          });
-          writeStmts.push({
-            sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct)
-                  VALUES (?, ?, ?, ?, ?, ?)`,
-            params: [qObsAt, normSubQuota.planTier || null, g5h, gWk, c5h, cWk],
-          });
-        }
-        writeStmts.push({
-          sql: `DELETE FROM quota_history
-                WHERE recorded_at < ?
-                   OR (gemini_5h_pct IS NULL AND gemini_weekly_pct IS NULL AND third_party_5h_pct IS NULL AND third_party_weekly_pct IS NULL)`,
-          params: [now - 14 * 24 * 60 * 60 * 1000],
-        });
-      }
     }
 
     // Detect locked member bypassing local client PreInvocation hook (3-min grace after lock activation)
@@ -1216,6 +1193,39 @@ export async function handleSyncRoute({ request, path, now, ctx }) {
 
     if (masterQuotaUpdated) {
       const { masterSubscriptionQuota, outliers } = await loadAllSubscriptionQuotas(db, now);
+      if (masterSubscriptionQuota?.configured) {
+        const qObsAt = Number(masterSubscriptionQuota.observedAt) || Number(normSubQuota?.observedAt) || now;
+        const g5h = masterSubscriptionQuota.gemini?.fiveHourPct ?? null;
+        const gWk = masterSubscriptionQuota.gemini?.weeklyPct ?? null;
+        const c5h = masterSubscriptionQuota.thirdParty?.fiveHourPct ?? null;
+        const cWk = masterSubscriptionQuota.thirdParty?.weeklyPct ?? null;
+        const historySourceLabel =
+          masterSubscriptionQuota.latestContributorLabel ||
+          formatQuotaSourceLabel({
+            name: member.name,
+            email: member.email_address || '',
+            emailHint: member.email_hint || normSubQuota?.accountLabel || '',
+          }) ||
+          null;
+        const histStmts = [];
+        if (g5h !== null || gWk !== null || c5h !== null || cWk !== null) {
+          histStmts.push(
+            { sql: 'DELETE FROM quota_history WHERE recorded_at = ?', params: [qObsAt] },
+            {
+              sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct, source_label)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              params: [qObsAt, masterSubscriptionQuota.planTier || normSubQuota?.planTier || null, g5h, gWk, c5h, cWk, historySourceLabel],
+            },
+          );
+        }
+        histStmts.push({
+          sql: `DELETE FROM quota_history
+                WHERE recorded_at < ?
+                   OR (gemini_5h_pct IS NULL AND gemini_weekly_pct IS NULL AND third_party_5h_pct IS NULL AND third_party_weekly_pct IS NULL)`,
+          params: [now - 14 * 24 * 60 * 60 * 1000],
+        });
+        await runBatchedWrites(db, histStmts).catch(() => {});
+      }
       await maybeAlertQuotaOutliers({
         db,
         outliers,

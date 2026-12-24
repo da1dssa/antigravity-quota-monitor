@@ -22,7 +22,8 @@ export const MAX_FAMILY_MEMBERS = 6;
 // 2026-12-17.1 = weekly pool baseline for provisional allocation.
 // 2026-12-18.1 = member_devices.downgraded_at & retired_at, one-time device backfill, and composite query indexes.
 // 2026-12-20.1 = one-time Gemini pool watermark/solo calibration for built-in Carbon 3x quotaMultiplier (#50).
-export const SCHEMA_VERSION = '2026-12-22.1';
+// 2026-12-22.2 = quota_history.source_label for masked contributor attribution on curve hover.
+export const SCHEMA_VERSION = '2026-12-22.2';
 export const SCHEMA_VERSION_SETTING_KEY = 'schema_version';
 export const QUOTA_REFRESH_KEY = 'master_quota_refresh';
 export const DEVICES_BACKFILLED_KEY = 'devices_backfilled_v1';
@@ -224,7 +225,8 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     gemini_5h_pct REAL,
     gemini_weekly_pct REAL,
     third_party_5h_pct REAL,
-    third_party_weekly_pct REAL
+    third_party_weekly_pct REAL,
+    source_label TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_quota_history_recorded_at ON quota_history (recorded_at)`,
   `CREATE TABLE IF NOT EXISTS auth_failures (
@@ -330,6 +332,12 @@ const LEGACY_COLUMN_MIGRATIONS = Object.freeze([
     [
       ['downgraded_at', 'ALTER TABLE member_devices ADD COLUMN downgraded_at INTEGER'],
       ['retired_at', 'ALTER TABLE member_devices ADD COLUMN retired_at INTEGER'],
+    ],
+  ],
+  [
+    'quota_history',
+    [
+      ['source_label', 'ALTER TABLE quota_history ADD COLUMN source_label TEXT'],
     ],
   ],
 ]);

@@ -297,6 +297,45 @@ export function maskEmailDisplay(rawEmail) {
   return `${local.slice(0, 2)}***${local.slice(-2)}@${domain}`;
 }
 
+function maskTextMiddle(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === 'manual') return s;
+  if (s.includes('@')) return maskEmailDisplay(s);
+  if (s.includes('***')) return s;
+  const chars = Array.from(s);
+  if (chars.length <= 1) return '*';
+  if (chars.length === 2) return `${chars[0]}*`;
+  if (chars.length === 3) return `${chars[0]}*${chars[2]}`;
+  if (chars.length === 4) return `${chars[0]}***${chars[3]}`;
+  return `${chars.slice(0, 2).join('')}***${chars.slice(-2).join('')}`;
+}
+
+export function formatQuotaSourceLabel({ name = '', email = '', emailHint = '', source = '' } = {}) {
+  if (source === 'manual') return 'manual';
+  const cleanName = String(name || '').trim();
+  const rawAcct = String(email || emailHint || '').trim();
+  const maskedAcct = rawAcct ? (rawAcct.includes('@') ? maskEmailDisplay(rawAcct) : maskTextMiddle(rawAcct)) : '';
+  if (cleanName && !cleanName.includes('@') && maskedAcct && maskedAcct !== cleanName) {
+    return `${cleanName} (${maskedAcct})`.slice(0, 96);
+  }
+  if (maskedAcct) return maskedAcct.slice(0, 96);
+  if (cleanName) return maskTextMiddle(cleanName).slice(0, 96);
+  return '';
+}
+
+export function maskQuotaSourceLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === 'manual') return s;
+  const m = /^(.+?)\s*\(([^()]+)\)$/.exec(s);
+  if (m) {
+    const head = m[1].trim();
+    const inner = maskTextMiddle(m[2].trim());
+    const safeHead = head.includes('@') ? maskEmailDisplay(head) : head;
+    return `${safeHead} (${inner})`.slice(0, 96);
+  }
+  return maskTextMiddle(s).slice(0, 96);
+}
+
 export function formatBoardEmail(emailAddress, emailHint, maskEmail = true) {
   const full = String(emailAddress || '').trim();
   const hint = String(emailHint || '').trim();
@@ -325,6 +364,10 @@ export function roundUsd(n) {
 
 export function roundPct(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+export function roundQuotaRemainingPct(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
 }
 
 // Round a quota share for API/UI display without collapsing tiny positive shares (e.g. 0.02%) to 0.

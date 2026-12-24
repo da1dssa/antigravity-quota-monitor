@@ -2226,6 +2226,11 @@ export const STYLES_BASE = `  :root {
     white-space: nowrap;
     line-height: 1.5;
   }
+  .qhist-tip-src {
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
   .qhist-tip-row {
     display: flex;
     align-items: center;

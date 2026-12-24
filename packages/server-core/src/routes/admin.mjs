@@ -3,6 +3,7 @@
 import { deviceVersionReports } from '../version-reports.mjs';
 import { encodeInviteUri } from '../../../core/src/invite.mjs';
 import { sanitizeQuotaMultipliersMap } from '../../../core/src/pricing.mjs';
+import { QUOTA_WINDOWS } from '../../../core/src/quota-windows.mjs';
 import { clampSyncIntervalSeconds } from '../../../core/src/sync-interval-policy.mjs';
 import { safeVersion } from '../../../core/src/version-recovery.mjs';
 import { randomId, randomToken, sha256Hex } from '../crypto.mjs';
@@ -41,6 +42,8 @@ import {
   computeMemberCapsFromBuckets,
   computeMemberCapsSnapshot,
   evaluateMemberLockState,
+  evaluateSubscriptionQuotaRow,
+  formatQuotaSourceLabel,
   getPeriodWindow,
   loadMasterSubscriptionQuota,
   loadSettings,
@@ -330,7 +333,7 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
         devices: devicesByMember.get(m.id) || [],
       };
     });
-    const [snapshots, alerts, integrityEvents, activeVersionBlockedRows] = await runBatchRead(db, [
+    const [snapshots, alerts, integrityEvents, activeVersionBlockedRows, subQuotaRows] = await runBatchRead(db, [
       { sql: 'SELECT id, balance, note, recorded_at FROM credit_snapshots ORDER BY recorded_at DESC LIMIT 20', optional: true },
       { sql: 'SELECT alert_key, kind, summary, sent_at FROM alert_log ORDER BY sent_at DESC LIMIT 20', optional: true },
       {
@@ -341,8 +344,55 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
         sql: 'SELECT member_id, device_id, blocked_version FROM device_version_state WHERE blocked_at IS NOT NULL AND success_at IS NULL',
         optional: true,
       },
+      { sql: 'SELECT * FROM subscription_quotas', optional: true },
     ]);
-    const masterSubscriptionQuota = await loadMasterSubscriptionQuota(db, now, activeMemberRows);
+    const { masterSubscriptionQuota } = reconcileFamilySubscriptionQuota(subQuotaRows || [], activeMemberRows, now);
+    const activeMemberById = new Map(activeMemberRows.map((m) => [m.id, m]));
+    const memberSubscriptionQuotas = (subQuotaRows || [])
+      .filter((r) => r && typeof r.scope === 'string' && r.scope.startsWith('member:'))
+      .map((r) => {
+        const mid = r.scope.slice(7);
+        const m = activeMemberById.get(mid);
+        if (!m) return null;
+        const ev = evaluateSubscriptionQuotaRow(r, now);
+        if (!ev.configured) return null;
+        const rowSource = String(r.source || 'sync');
+        const isMismatch = m.last_account_status === 'mismatch';
+        const isVerifiedRow =
+          rowSource === 'sync-verified' ||
+          (rowSource !== 'sync-unbound' && (m.last_account_status === 'verified' || isMismatch));
+        const eligibleForWeeklyRefresh =
+          (m.role === 'manager' && rowSource !== 'sync-unbound') ||
+          (Boolean(m.expected_email_hash) && isVerifiedRow);
+        const windowObservedAt = {};
+        const windowSource = {};
+        for (const { id, column } of QUOTA_WINDOWS) {
+          if (r[column + '_pct'] == null) continue;
+          const winObs = Number(r[column + '_observed_at'] || r.observed_at || r.updated_at) || null;
+          if (winObs) windowObservedAt[id] = winObs;
+          windowSource[id] = r[column + '_provider'] || rowSource;
+        }
+        return {
+          memberId: m.id,
+          name: m.name,
+          role: m.role === 'manager' ? 'manager' : 'member',
+          accountLabel: ev.accountLabel || m.email_address || m.email_hint || '',
+          emailBound: Boolean(m.expected_email_hash),
+          accountStatus: m.expected_email_hash ? m.last_account_status || 'unknown' : 'unbound',
+          eligibleForWeeklyRefresh,
+          planTier: ev.planTier || '',
+          source: rowSource,
+          observedAt: ev.observedAt,
+          updatedAt: ev.updatedAt,
+          stale: ev.stale,
+          gemini: ev.gemini,
+          thirdParty: ev.thirdParty,
+          windowObservedAt,
+          windowSource,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (Number(b.observedAt) || 0) - (Number(a.observedAt) || 0));
     const auditDiagnostics = await buildAdminAuditDiagnostics(db, {
       members,
       settings,
@@ -361,6 +411,7 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       serverVersion,
       pricingTable: buildEffectivePricingTable(settings),
       masterSubscriptionQuota,
+      memberSubscriptionQuotas,
       quotaRefresh: await readQuotaRefresh(db, now),
       members,
       maxMembers: MAX_FAMILY_MEMBERS,
@@ -1182,14 +1233,25 @@ export async function handleAdminRoute({ request, url, path, now, ctx }) {
       const gWk = masterSubscriptionQuota.gemini?.weeklyPct ?? null;
       const c5h = masterSubscriptionQuota.thirdParty?.fiveHourPct ?? null;
       const cWk = masterSubscriptionQuota.thirdParty?.weeklyPct ?? null;
+      const historySourceLabel =
+        norm.source === 'manual'
+          ? 'manual'
+          : masterSubscriptionQuota.latestContributorLabel ||
+            formatQuotaSourceLabel({
+              name: mgr?.name || 'Master',
+              email: mgr?.email_address || '',
+              emailHint: mgr?.email_hint || norm.accountLabel || '',
+              source: norm.source,
+            }) ||
+            null;
       const histStmts = [];
       if (g5h !== null || gWk !== null || c5h !== null || cWk !== null) {
         histStmts.push(
           { sql: 'DELETE FROM quota_history WHERE recorded_at = ?', params: [qObsAt] },
           {
-            sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct)
-                  VALUES (?, ?, ?, ?, ?, ?)`,
-            params: [qObsAt, masterSubscriptionQuota.planTier || norm.planTier || null, g5h, gWk, c5h, cWk],
+            sql: `INSERT INTO quota_history (recorded_at, plan_tier, gemini_5h_pct, gemini_weekly_pct, third_party_5h_pct, third_party_weekly_pct, source_label)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            params: [qObsAt, masterSubscriptionQuota.planTier || norm.planTier || null, g5h, gWk, c5h, cWk, historySourceLabel],
           },
         );
       }

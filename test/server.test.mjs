@@ -7799,7 +7799,20 @@ test('v0.7.11 server & UI hardening: P0-3 resetAt-shift & early-reset anti-hijac
   );
   assert.equal(res3.masterSubscriptionQuota.gemini.weeklyPct, 98, 'Audit #3: 2+ peers >15m newer than master must transition cleanly without snapping back to 20%');
 
-  // #5: Master synced 5h ago (stale >60m); Bob observes new resetAt 95% -> rejected (keeps master) with ZERO false tamper outlier!
+  // #5: Master synced 90m ago (>60m non-fresh, <=2h non-stale); Bob observes new resetAt 95% -> keeps master with ZERO false tamper outlier;
+  //     once master is stale (>2h offline, e.g. 5h ago), a single verified member's fresh observation refreshes the window cleanly!
+  const t90m = tBase + 90 * 60_000;
+  const res5Recent = reconcileFamilySubscriptionQuota(
+    [
+      { scope: 'master', member_id: 'm_mgr', gemini_weekly_pct: 10, gemini_weekly_reset_at: t90m + 2 * 86_400_000, source: 'sync', observed_at: tBase, updated_at: tBase },
+      { scope: 'member:m_bob', member_id: 'm_bob', gemini_weekly_pct: 95, gemini_weekly_reset_at: t90m + 7 * 86_400_000, source: 'sync-verified', observed_at: t90m, updated_at: t90m },
+    ],
+    famMembers,
+    t90m,
+  );
+  assert.equal(res5Recent.masterSubscriptionQuota.gemini.weeklyPct, 10);
+  assert.equal(res5Recent.outliers.length, 0, 'Audit #5: solitary member disagreeing with 90m-old master must NOT fire false high-severity tamper alert');
+
   const t5h = tBase + 5 * hour;
   const res5 = reconcileFamilySubscriptionQuota(
     [
@@ -7809,8 +7822,8 @@ test('v0.7.11 server & UI hardening: P0-3 resetAt-shift & early-reset anti-hijac
     famMembers,
     t5h,
   );
-  assert.equal(res5.masterSubscriptionQuota.gemini.weeklyPct, 10);
-  assert.equal(res5.outliers.length, 0, 'Audit #5: solitary member disagreeing with 5h-stale master must NOT fire false high-severity tamper alert');
+  assert.equal(res5.masterSubscriptionQuota.gemini.weeklyPct, 95, 'Stale master (>2h offline) allows single verified member to refresh new weekly reset window');
+  assert.equal(res5.outliers.length, 0, 'Audit #5: solitary member refreshing stale master must NOT fire false high-severity tamper alert');
 
   // #7: auditDiagnostics counts active version.blocked for short (<=4 char) and colliding (>5 char suffix) device IDs accurately
   const diag7 = await buildAdminAuditDiagnostics(db, {

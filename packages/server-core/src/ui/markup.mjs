@@ -216,17 +216,16 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
     </div>
   </section>
 
-  <!-- Row 2.5: Official Shared Quota Remaining History Curve -->
+  <!-- Row 2.5: Official Shared Weekly Quota Remaining History Curve -->
   <section class="panel-card quota-hist-strip" id="quotaHistoryPanel" style="display:none">
     <div class="panel-head">
       <div class="panel-title-wrap">
-        <h2 class="panel-h2" id="quotaHistoryTitle">官方共享额度历史曲线</h2>
-        <span class="panel-caption" id="quotaHistoryCaption">悬停节点查看精确时间与剩余 % · 点击图例筛选曲线并自动缩放 Y 轴</span>
+        <h2 class="panel-h2" id="quotaHistoryTitle">官方共享周额度历史曲线</h2>
+        <span class="panel-caption" id="quotaHistoryCaption">仅展示周额度剩余 · 悬停节点查看精确时间与剩余 % · 点击图例筛选曲线并自动缩放 Y 轴</span>
       </div>
       <div class="qhist-head-right">
         <div class="qhist-legend mono" id="quotaHistoryLegend">
           <button type="button" class="legend-item qhist-legend-btn active" data-qseries="gWk" aria-pressed="true" title="点击切换 Gemini 周池显示"><span class="dot" style="background:#f54e00"></span>Gemini 周池</button>
-          <button type="button" class="legend-item qhist-legend-btn active" data-qseries="g5h" aria-pressed="true" title="点击切换 Gemini 5h 显示"><span class="dot" style="background:#3b82f6"></span>Gemini 5h</button>
           <button type="button" class="legend-item qhist-legend-btn active" data-qseries="cWk" aria-pressed="true" title="点击切换 Claude 周池显示"><span class="dot" style="background:#10b981"></span>Claude 周池</button>
         </div>
         <div class="seg-group" id="quotaHistoryRangeTabs">
@@ -407,7 +406,7 @@ export function renderBodyMarkup({ safeTitle, faviconSvg, serverVersion = SERVER
           <div id="quotaRefreshState" role="status" aria-live="polite"></div>
           <div class="guide-card" style="margin-bottom:0">
             <div style="font-size:12px;color:var(--body);line-height:1.55" id="masterCliGuideDesc">
-              主号设备下次同步时领取刷新请求，10 分钟内有效。也可以在已绑定的主号或成员电脑上运行下方命令。
+              主号或任意已绑定家庭组邮箱的成员在线同步时，均可自动刷新全组周额度（主号离线超过 2 小时后单成员即可直接接管刷新）。前台仅展示周额度，各成员上报的 5h 数据保留在上方后台明细中。也可在已绑定电脑上运行下方命令立即刷新。
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
               <div class="code-block mono" style="flex:1;margin:0" id="masterCliCmd">agy-family sync --refresh-quota</div>

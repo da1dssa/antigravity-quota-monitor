@@ -1666,13 +1666,6 @@ function renderBoard(d, opts) {
   const tpWkReset = mq?.configured && tpMq.weeklyResetAt && Number(tpMq.weeklyResetInMs) > 0
     ? { resetAt: Number(tpMq.weeklyResetAt), resetInMs: Number(tpMq.weeklyResetInMs) }
     : null;
-  const next5h = mq?.configured
-    ? pickNextReset(gMq.fiveHourResetAt, gMq.fiveHourResetInMs, tpMq.fiveHourResetAt, tpMq.fiveHourResetInMs)
-    : null;
-  const nextWk = mq?.configured
-    ? pickNextReset(gMq.weeklyResetAt, gMq.weeklyResetInMs, tpMq.weeklyResetAt, tpMq.weeklyResetInMs)
-    : null;
-  const has5hData = Boolean(mq?.configured && (gMq.fiveHourPct != null || tpMq.fiveHourPct != null));
   const hasWkData = Boolean(mq?.configured && (gMq.weeklyPct != null || tpMq.weeklyPct != null));
   const subResetPartsZh = [];
   const subResetPartsEn = [];
@@ -1692,36 +1685,23 @@ function renderBoard(d, opts) {
     : (isSubMode && s.quotaResetInMs ? 'weekly quota resets in ' + fmtResetCountdown(s.quotaResetInMs) : 'auto-resets with master quota');
   const heroResetEl = document.getElementById('heroPacingReset');
   if (heroResetEl) {
-    if (mq?.configured && (has5hData || hasWkData)) {
+    if (mq?.configured && hasWkData) {
       const parts = [];
       const tipParts = [];
-      if (has5hData) {
-        if (next5h) {
-          const cd5 = fmtResetCountdown(next5h.resetInMs);
-          const tm5 = fmtResetTimeShort(next5h.resetAt, false);
-          parts.push('5h ' + cd5 + ' (' + tm5 + ')');
-          tipParts.push((lang === 'zh' ? '5 小时重置：' : '5h reset: ') + new Date(next5h.resetAt).toLocaleString() + ' (' + cd5 + ')');
-        } else {
-          parts.push(lang === 'zh' ? '5h 满额' : '5h full');
-          tipParts.push(lang === 'zh' ? '5 小时额度：满额待触发' : '5h quota: full / ready');
+      if (gWkReset || tpWkReset) {
+        if (gWkReset) {
+          const cdG = fmtResetCountdown(gWkReset.resetInMs);
+          parts.push((lang === 'zh' ? 'Gemini周 ' : 'Gem Wk ') + cdG);
+          tipParts.push((lang === 'zh' ? 'Gemini 周额度重置：' : 'Gemini weekly reset: ') + new Date(gWkReset.resetAt).toLocaleString() + ' (' + cdG + ')');
         }
-      }
-      if (hasWkData) {
-        if (gWkReset || tpWkReset) {
-          if (gWkReset) {
-            const cdG = fmtResetCountdown(gWkReset.resetInMs);
-            parts.push((lang === 'zh' ? 'Gemini周 ' : 'Gem Wk ') + cdG);
-            tipParts.push((lang === 'zh' ? 'Gemini 周额度重置：' : 'Gemini weekly reset: ') + new Date(gWkReset.resetAt).toLocaleString() + ' (' + cdG + ')');
-          }
-          if (tpWkReset) {
-            const cdTp = fmtResetCountdown(tpWkReset.resetInMs);
-            parts.push((lang === 'zh' ? 'Claude周 ' : 'Claude Wk ') + cdTp);
-            tipParts.push((lang === 'zh' ? 'Claude/GPT 周额度重置：' : 'Claude/GPT weekly reset: ') + new Date(tpWkReset.resetAt).toLocaleString() + ' (' + cdTp + ')');
-          }
-        } else {
-          parts.push(lang === 'zh' ? '周 满额' : 'Wk full');
-          tipParts.push(lang === 'zh' ? '周额度：满额待触发' : 'Weekly quota: full / ready');
+        if (tpWkReset) {
+          const cdTp = fmtResetCountdown(tpWkReset.resetInMs);
+          parts.push((lang === 'zh' ? 'Claude周 ' : 'Claude Wk ') + cdTp);
+          tipParts.push((lang === 'zh' ? 'Claude/GPT 周额度重置：' : 'Claude/GPT weekly reset: ') + new Date(tpWkReset.resetAt).toLocaleString() + ' (' + cdTp + ')');
         }
+      } else {
+        parts.push(lang === 'zh' ? '周 满额' : 'Wk full');
+        tipParts.push(lang === 'zh' ? '周额度：满额待触发' : 'Weekly quota: full / ready');
       }
       heroResetEl.textContent = parts.join(' · ');
       heroResetEl.title = tipParts.join('\\n');
@@ -1858,7 +1838,7 @@ function renderBoard(d, opts) {
     ? (lang === 'zh' ? '省约参考 ' : 'Saved ref ') + fmtUsd(tb.cacheSavedUsd) + ((tb.thinkingTokens || 0) > 0 ? (lang === 'zh' ? ' · 思考 ' : ' · Think ') + fmtTok(tb.thinkingTokens) : '')
     : (lang === 'zh' ? 'Input + Cache 复用效率' : 'Prompt cache efficiency');
 
-  // KPI 4: Master Account Subscription Quota (5h / Weekly live remaining %)
+  // KPI 4: Master Account Subscription Quota (Weekly live remaining %)
   const k4Title = document.getElementById('kpiMasterTitle');
   const k4Meta = document.getElementById('kpiMasterMeta');
   const k4Body = document.getElementById('kpiMasterBody');
@@ -1876,7 +1856,7 @@ function renderBoard(d, opts) {
       const info = quotaWindowInfo(mq, key);
       const hasVal = pct !== null && pct !== undefined;
       const cls = mqHealthCls(pct);
-      const valStr = hasVal ? Math.round(Number(pct)) + '%' : '—';
+      const valStr = hasVal ? fmtQuotaRemPct(pct) : '—';
       const cd = fmtResetCountdown(resetMs);
       const exactTm = resetAt && Number(resetMs) > 0 ? new Date(Number(resetAt)).toLocaleString() : '';
       const tip = cd
@@ -1890,16 +1870,14 @@ function renderBoard(d, opts) {
     };
     const g = mq.gemini || {};
     const tp = mq.thirdParty || {};
-    const wkLbl = lang === 'zh' ? '周' : 'wk';
+    const wkLbl = lang === 'zh' ? '周剩余' : 'Weekly';
     if (k4Body) {
       k4Body.innerHTML =
         '<div class="mq-bars">' +
           '<div class="mq-row"><span class="mq-fam">Gemini</span>' +
-            renderSlot('gemini-5h', '5h', g.fiveHourPct, g.fiveHourResetInMs, g.fiveHourResetAt) +
             renderSlot('gemini-weekly', wkLbl, g.weeklyPct, g.weeklyResetInMs, g.weeklyResetAt) +
           '</div>' +
           '<div class="mq-row"><span class="mq-fam">Claude</span>' +
-            renderSlot('3p-5h', '5h', tp.fiveHourPct, tp.fiveHourResetInMs, tp.fiveHourResetAt) +
             renderSlot('3p-weekly', wkLbl, tp.weeklyPct, tp.weeklyResetInMs, tp.weeklyResetAt) +
           '</div>' +
         '</div>';
@@ -1932,17 +1910,21 @@ function renderBoard(d, opts) {
           '</div>',
         );
       }
-      if (mq.stale || Object.values(mq.windowStale || {}).some(Boolean) || Object.values(mq.windowVerified || {}).includes(false)) {
+      const weeklyStale = Boolean(mq.windowStale?.['gemini-weekly'] || mq.windowStale?.['3p-weekly']);
+      const weeklyUnverified = Boolean(mq.windowVerified?.['gemini-weekly'] === false || mq.windowVerified?.['3p-weekly'] === false);
+      const weeklyStatus = (g.weeklyPct != null && g.weeklyPct <= 0.5) || (tp.weeklyPct != null && tp.weeklyPct <= 0.5)
+        ? 'limited'
+        : ((g.weeklyPct != null && g.weeklyPct <= 20) || (tp.weeklyPct != null && tp.weeklyPct <= 20) ? 'low' : 'ok');
+      if (mq.stale || weeklyStale || weeklyUnverified) {
         rows.push(
           '<div class="mq-sub-row"><span class="mq-sub-item warn">' +
-            esc(lang === 'zh' ? '部分额度待核验 · 点击查看' : 'Check quota freshness') +
+            esc(lang === 'zh' ? '部分周额度待核验 · 点击查看' : 'Check weekly quota freshness') +
           '</span></div>',
         );
-      } else if (next5h || gWkReset || tpWkReset) {
-        const resetCls = mq.status === 'limited' ? ' danger' : (mq.status === 'low' ? ' warn' : '');
+      } else if (gWkReset || tpWkReset) {
+        const resetCls = weeklyStatus === 'limited' ? ' danger' : (weeklyStatus === 'low' ? ' warn' : '');
         rows.push(
           '<div class="mq-sub-row">' +
-            (next5h ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? '5h重置 ' : '5h ') + fmtResetTimeShort(next5h.resetAt, false)) + '</span>' : '') +
             (gWkReset ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? 'Gemini周 ' : 'Gem wk ') + fmtResetTimeShort(gWkReset.resetAt, true)) + '</span>' : '') +
             (tpWkReset ? '<span class="mq-sub-item' + resetCls + '">' + esc((lang === 'zh' ? 'Claude周 ' : 'Claude wk ') + fmtResetTimeShort(tpWkReset.resetAt, true)) + '</span>' : '') +
           '</div>',
@@ -1974,26 +1956,36 @@ function renderBoard(d, opts) {
         ? '上限 ' + maxSeats + ' 人 · 限额随主号周额度自动重置（历史用量保留）· 点击表头排序 / 点击成员展开'
         : 'Max ' + maxSeats + ' · limits reset with master quota (history kept) · click row to expand');
 
-  // Master Low-Quota Callout Strip
+  // Master Low-Quota Callout Strip (Weekly pools only on public dashboard)
   const banner = document.getElementById('reconcileBanner');
   const warnSvg = '<svg class="callout-icon" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13.2H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.4V9.5M8 11.4V11.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
-  if (mq && mq.configured && (mq.status === 'limited' || mq.status === 'low')) {
-    const isLim = mq.status === 'limited';
-    banner.className = isLim ? 'callout show warn-box' : 'callout show amber-box';
-    const g = mq.gemini || {};
-    const tp = mq.thirdParty || {};
+  const bannerG = mq?.gemini || {};
+  const bannerTp = mq?.thirdParty || {};
+  const weeklyLim = Boolean(
+    mq?.configured &&
+      ((bannerG.weeklyPct !== null && bannerG.weeklyPct !== undefined && bannerG.weeklyPct <= 0.5) ||
+        (bannerTp.weeklyPct !== null && bannerTp.weeklyPct !== undefined && bannerTp.weeklyPct <= 0.5)),
+  );
+  const weeklyLow = Boolean(
+    mq?.configured &&
+      !weeklyLim &&
+      ((bannerG.weeklyPct !== null && bannerG.weeklyPct !== undefined && bannerG.weeklyPct <= 20) ||
+        (bannerTp.weeklyPct !== null && bannerTp.weeklyPct !== undefined && bannerTp.weeklyPct <= 20)),
+  );
+  if (weeklyLim || weeklyLow) {
+    banner.className = weeklyLim ? 'callout show warn-box' : 'callout show amber-box';
     const parts = [];
-    if (g.weeklyPct !== null && g.weeklyPct !== undefined) {
-      parts.push('Gemini ' + (lang === 'zh' ? '周 ' : 'wk ') + g.weeklyPct + '%' + (g.weeklyResetInMs ? ' (' + fmtResetCountdown(g.weeklyResetInMs) + ')' : '') + (g.fiveHourPct !== null ? ' · 5h ' + g.fiveHourPct + '%' : ''));
+    if (bannerG.weeklyPct !== null && bannerG.weeklyPct !== undefined && bannerG.weeklyPct <= 20) {
+      parts.push('Gemini ' + (lang === 'zh' ? '周 ' : 'wk ') + fmtQuotaRemPct(bannerG.weeklyPct) + (bannerG.weeklyResetInMs ? ' (' + fmtResetCountdown(bannerG.weeklyResetInMs) + ')' : ''));
     }
-    if (tp.weeklyPct !== null && tp.weeklyPct !== undefined && (tp.weeklyPct <= 20 || (tp.fiveHourPct !== null && tp.fiveHourPct <= 20))) {
-      parts.push('Claude ' + (lang === 'zh' ? '周 ' : 'wk ') + tp.weeklyPct + '%' + (tp.fiveHourPct !== null ? ' · 5h ' + tp.fiveHourPct + '%' : ''));
+    if (bannerTp.weeklyPct !== null && bannerTp.weeklyPct !== undefined && bannerTp.weeklyPct <= 20) {
+      parts.push('Claude ' + (lang === 'zh' ? '周 ' : 'wk ') + fmtQuotaRemPct(bannerTp.weeklyPct) + (bannerTp.weeklyResetInMs ? ' (' + fmtResetCountdown(bannerTp.weeklyResetInMs) + ')' : ''));
     }
     banner.innerHTML = warnSvg +
       '<div><span class="callout-strong">' +
-      (isLim
-        ? (lang === 'zh' ? '主号订阅额度已达上限：' : 'Master subscription limit reached: ')
-        : (lang === 'zh' ? '主号订阅额度偏低：' : 'Master subscription quota low: ')) +
+      (weeklyLim
+        ? (lang === 'zh' ? '共享周额度已达上限：' : 'Shared weekly limit reached: ')
+        : (lang === 'zh' ? '共享周额度偏低：' : 'Shared weekly quota low: ')) +
       '</span>' + esc(parts.join(' | ')) + '</div>';
   } else {
     banner.className = 'callout';
@@ -2142,7 +2134,7 @@ function renderModelBreakdown(d) {
         return '<span class="wusd-dim">' + esc(lang === 'zh' ? '样本积累中 · 已用 ' : 'Estimating · used ') + fmtUsd(p.usedUsd || 0) + '</span>';
       };
       const fmtPoolMeta = (p) => {
-        const pctStr = p.remainingPct != null ? (lang === 'zh' ? '剩余 ' + p.remainingPct + '%' : p.remainingPct + '% left') : '—';
+        const pctStr = p.remainingPct != null ? (lang === 'zh' ? '剩余 ' + fmtQuotaRemPct(p.remainingPct) : fmtQuotaRemPct(p.remainingPct) + ' left') : '—';
         const usedStr = (lang === 'zh' ? '本轮已用 ' : 'Used ') + fmtUsd(p.usedUsd || 0);
         const cdStr = p.resetInMs ? (lang === 'zh' ? fmtResetCountdown(p.resetInMs) + ' 后重置' : 'resets in ' + fmtResetCountdown(p.resetInMs)) : '';
         return [pctStr, usedStr, cdStr].filter(Boolean).join(' · ');
@@ -2156,12 +2148,12 @@ function renderModelBreakdown(d) {
           '<div class="wusd-sub mono"><span>Gemini ' + fmtUsd(gW.usedUsd || 0) + ' · Claude/GPT ' + fmtUsd(tW.usedUsd || 0) + '</span><span>' + esc(lang === 'zh' ? 'Antigravity Max 分池核算' : 'Per-pool weekly window') + '</span></div>' +
         '</div>' +
         '<div class="wusd-card">' +
-          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? 'Gemini 周限额预估美金' : 'Gemini Weekly Est. USD') + '</span><span class="mono">' + (gW.remainingPct != null ? gW.remainingPct + '%' : '—') + '</span></div>' +
+          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? 'Gemini 周限额预估美金' : 'Gemini Weekly Est. USD') + '</span><span class="mono">' + (gW.remainingPct != null ? fmtQuotaRemPct(gW.remainingPct) : '—') + '</span></div>' +
           '<div class="wusd-val mono">' + fmtPoolCap(gW) + '</div>' +
           '<div class="wusd-sub mono"><span>' + esc(fmtPoolMeta(gW)) + '</span></div>' +
         '</div>' +
         '<div class="wusd-card">' +
-          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? 'Claude/GPT 周限额预估美金' : 'Claude/GPT Weekly Est. USD') + '</span><span class="mono">' + (tW.remainingPct != null ? tW.remainingPct + '%' : '—') + '</span></div>' +
+          '<div class="wusd-head"><span>' + esc(lang === 'zh' ? 'Claude/GPT 周限额预估美金' : 'Claude/GPT Weekly Est. USD') + '</span><span class="mono">' + (tW.remainingPct != null ? fmtQuotaRemPct(tW.remainingPct) : '—') + '</span></div>' +
           '<div class="wusd-val mono">' + fmtPoolCap(tW) + '</div>' +
           '<div class="wusd-sub mono"><span>' + esc(fmtPoolMeta(tW)) + '</span></div>' +
         '</div>';
@@ -2273,20 +2265,22 @@ function renderModelBreakdown(d) {
     ).join('');
   }
 
-  // Official Shared Quota History Curve (24h / 7d) with dynamic Y-axis auto-scaling
+  // Official Shared Weekly Quota History Curve (24h / 7d) with dynamic Y-axis auto-scaling
   const qHistPanel = document.getElementById('quotaHistoryPanel');
   const qHistSvg = document.getElementById('quotaHistoryChart');
   const qHistTip = document.getElementById('quotaHistoryTip');
   const qHistTabs = document.getElementById('quotaHistoryRangeTabs');
   const qHistLegend = document.getElementById('quotaHistoryLegend');
   if (qHistPanel && qHistSvg) {
-    const rawPts = Array.isArray(d.quotaHistory) ? d.quotaHistory : [];
+    const rawPts = (Array.isArray(d.quotaHistory) ? d.quotaHistory : []).filter(
+      (p) => p && (p.gWk != null || p.cWk != null),
+    );
     if (!rawPts.length) {
       qHistPanel.style.display = 'none';
     } else {
       qHistPanel.style.display = '';
       if (!window.__agfQHistRange) window.__agfQHistRange = '24h';
-      if (!window.__agfQHistVisible) window.__agfQHistVisible = { gWk: true, g5h: true, cWk: true };
+      if (!window.__agfQHistVisible) window.__agfQHistVisible = { gWk: true, cWk: true };
       const computeAutoYAxis = (values) => {
         if (!values.length) return { yMin: 0, yMax: 100, ticks: [0, 25, 50, 75, 100] };
         let rawMin = values[0];
@@ -2334,14 +2328,14 @@ function renderModelBreakdown(d) {
         const ticks = [];
         const count = Math.max(1, Math.round((chosen.yMax - chosen.yMin) / chosen.step));
         for (let i = 0; i <= count; i++) {
-          const v = Math.round((chosen.yMin + chosen.step * i) * 10) / 10;
+          const v = Math.round((chosen.yMin + chosen.step * i) * 100) / 100;
           if (v <= chosen.yMax + 1e-6) ticks.push(v);
         }
         return { yMin: chosen.yMin, yMax: chosen.yMax, ticks };
       };
       const syncLegendButtons = () => {
         if (!qHistLegend) return;
-        const vis = window.__agfQHistVisible || { gWk: true, g5h: true, cWk: true };
+        const vis = window.__agfQHistVisible || { gWk: true, cWk: true };
         qHistLegend.querySelectorAll('button[data-qseries]').forEach((btn) => {
           const key = btn.getAttribute('data-qseries');
           const on = Boolean(vis[key]);
@@ -2351,13 +2345,13 @@ function renderModelBreakdown(d) {
       };
       const renderQHist = () => {
         const rangeKey = window.__agfQHistRange || '24h';
-        const vis = window.__agfQHistVisible || { gWk: true, g5h: true, cWk: true };
+        const vis = window.__agfQHistVisible || { gWk: true, cWk: true };
         const spanMs = rangeKey === '7d' ? 7 * 86400_000 : 24 * 3600_000;
         const endTs = Math.max(Date.now(), rawPts[rawPts.length - 1].t);
         const startTs = endTs - spanMs;
         let pts = rawPts.filter((p) => p.t >= startTs);
         if (!pts.length) pts = rawPts.slice(-1);
-        const visibleKeys = ['gWk', 'g5h', 'cWk'].filter((k) => vis[k]);
+        const visibleKeys = ['gWk', 'cWk'].filter((k) => vis[k]);
         const activeVals = [];
         for (const p of pts) {
           for (const k of visibleKeys) {
@@ -2379,7 +2373,7 @@ function renderModelBreakdown(d) {
           const pct = yAxis.ticks[ti];
           const y = yOf(pct).toFixed(1);
           const isEdge = ti === 0 || ti === yAxis.ticks.length - 1;
-          const pctLbl = (Number.isInteger(pct) ? String(pct) : pct.toFixed(1)) + '%';
+          const pctLbl = fmtQuotaRemPct(pct);
           svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (W - padR) + '" y2="' + y + '" stroke="var(--hairline)" stroke-dasharray="' + (isEdge ? '' : '3,3') + '" />';
           svg += '<text x="' + (padL - 6) + '" y="' + (Number(y) + 3.5).toFixed(1) + '" text-anchor="end" fill="var(--muted)" font-size="10" class="mono">' + pctLbl + '</text>';
         }
@@ -2406,7 +2400,6 @@ function renderModelBreakdown(d) {
           }
         };
         drawSeries('cWk', '#10b981', false);
-        drawSeries('g5h', '#3b82f6', true);
         drawSeries('gWk', '#f54e00', false);
         svg += '<line id="qhistCrosshair" x1="0" y1="' + padT + '" x2="0" y2="' + (H - padB) + '" stroke="var(--hairline-strong)" stroke-width="1" stroke-dasharray="3,3" style="display:none;pointer-events:none" />';
         svg += '<g id="qhistFocusDots" style="display:none;pointer-events:none"></g>';
@@ -2416,7 +2409,6 @@ function renderModelBreakdown(d) {
         const focusDots = qHistSvg.querySelector('#qhistFocusDots');
         const seriesMeta = [
           { key: 'gWk', label: 'Gemini 周池', color: '#f54e00' },
-          { key: 'g5h', label: 'Gemini 5h', color: '#3b82f6' },
           { key: 'cWk', label: 'Claude 周池', color: '#10b981' },
         ];
         const hideTip = () => {
@@ -2446,10 +2438,16 @@ function renderModelBreakdown(d) {
             String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0') + ':' + String(dt.getSeconds()).padStart(2, '0');
           const rowsHtml = seriesMeta.map((s) => {
             if (!vis[s.key]) return '';
-            const valStr = p[s.key] != null ? (Number(p[s.key]).toFixed(1).replace(/\.0$/, '') + '%') : '—';
+            const valStr = p[s.key] != null ? fmtQuotaRemPct(p[s.key]) : '—';
             return '<div class="qhist-tip-row"><span class="qhist-tip-label"><span class="dot" style="background:' + s.color + '"></span>' + s.label + '</span><strong>' + valStr + '</strong></div>';
           }).join('');
-          qHistTip.innerHTML = '<div style="font-weight:600;margin-bottom:4px;color:var(--ink)">更新时间 ' + tsStr + '</div>' + rowsHtml;
+          const srcTxt = p.src === 'manual'
+            ? (lang === 'zh' ? '管理员手动录入' : 'Manual entry')
+            : (p.src || '');
+          const srcHtml = srcTxt
+            ? '<div class="qhist-tip-src">' + esc((lang === 'zh' ? '数据来源：' : 'Source: ') + srcTxt) + '</div>'
+            : '';
+          qHistTip.innerHTML = '<div style="font-weight:600;margin-bottom:2px;color:var(--ink)">' + esc(lang === 'zh' ? '更新时间 ' : 'Updated ') + tsStr + '</div>' + srcHtml + rowsHtml;
           qHistTip.classList.add('show');
           const tipW = qHistTip.offsetWidth || 180;
           const preferRight = px + 14 + tipW <= W - 6;
@@ -2496,11 +2494,10 @@ function renderModelBreakdown(d) {
           btn.addEventListener('click', () => {
             const key = btn.getAttribute('data-qseries');
             if (!key) return;
-            const vis = window.__agfQHistVisible || { gWk: true, g5h: true, cWk: true };
-            const onCount = ['gWk', 'g5h', 'cWk'].filter((k) => vis[k]).length;
+            const vis = window.__agfQHistVisible || { gWk: true, cWk: true };
+            const onCount = ['gWk', 'cWk'].filter((k) => vis[k]).length;
             if (vis[key] && onCount <= 1) {
               vis.gWk = true;
-              vis.g5h = true;
               vis.cWk = true;
             } else {
               vis[key] = !vis[key];
